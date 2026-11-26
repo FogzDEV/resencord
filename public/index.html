@@ -164,8 +164,17 @@
       </section>
 
       <section class="dlg-secao">
-        <h3>Voz e vídeo</h3>
-        <label>Microfone <select id="sel-mic"></select></label>
+        <h3 id="secao-voz">Voz e vídeo</h3>
+        <div class="dois">
+          <label>Entrada (microfone) <select id="sel-mic"></select></label>
+          <label id="lbl-saida">Saída (fone ou caixa de som) <select id="sel-saida"></select></label>
+        </div>
+        <button type="button" class="btn link pequeno nomes-disp" id="btn-nomes-disp" hidden>Os nomes não aparecem? Clique aqui pra permitir</button>
+        <div class="teste-audio">
+          <button type="button" class="btn pequeno" id="btn-testar-mic">Testar microfone</button>
+          <div class="medidor" title="Nível do microfone"><div id="medidor-nivel"></div></div>
+          <button type="button" class="btn pequeno" id="btn-testar-som">Testar som</button>
+        </div>
         <label class="check"><input type="checkbox" id="chk-ruido" checked> Supressão de ruído e eco</label>
         <label class="check" id="lbl-notif"><input type="checkbox" id="chk-notif"> Avisar mensagens novas quando a aba estiver em segundo plano</label>
         <div class="dois">

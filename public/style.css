@@ -314,6 +314,11 @@ svg.ic { width: 20px; height: 20px; fill: currentColor; display: block; }
 .cores button.sel { box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 4px #fff; }
 .cfg-usuario { font-size: 13px; color: var(--texto-fraco); }
 .cfg-usuario b { color: var(--texto); font-weight: 600; }
+.teste-audio { display: flex; align-items: center; gap: 12px; }
+.teste-audio .btn { flex-shrink: 0; }
+.medidor { flex: 1; height: 10px; border-radius: 5px; background: var(--bg-3); overflow: hidden; }
+#medidor-nivel { height: 100%; width: 0; background: linear-gradient(90deg, var(--verde), #f0b232 80%, var(--vermelho)); transition: width .06s linear; }
+.nomes-disp { align-self: flex-start; padding: 0; margin-top: -6px; }
 .linha-senha { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
 .msg-senha { font-size: 14px; }
 .msg-senha.ok { color: var(--verde); }

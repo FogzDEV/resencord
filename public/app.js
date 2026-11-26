@@ -47,6 +47,7 @@ const estado = {
 };
 const cfg = {
   mic: localStorage.getItem('mic') || '',
+  saida: localStorage.getItem('saida') || '',
   ruido: localStorage.getItem('ruido') !== '0',
   qualidade: localStorage.getItem('qualidade') || '720-30',
   modo: localStorage.getItem('modo') || 'motion',
@@ -658,11 +659,108 @@ async function enviarImagem(arquivo) {
   }
 }
 
+// ------------------------------------------------------------------ dispositivos de áudio
+const SUPORTA_SAIDA = 'setSinkId' in HTMLMediaElement.prototype;
+function contexto() {
+  if (!voz.ctx) {
+    voz.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (cfg.saida && voz.ctx.setSinkId) voz.ctx.setSinkId(cfg.saida).catch(() => {});
+  }
+  return voz.ctx;
+}
+function aplicarSaidaEm(el) {
+  if (!SUPORTA_SAIDA) return;
+  el.setSinkId(cfg.saida || '').catch(() => el.setSinkId('').catch(() => {}));
+}
+function aplicarSaida() {
+  document.querySelectorAll('#audios audio').forEach(aplicarSaidaEm);
+  if (voz.ctx?.setSinkId) voz.ctx.setSinkId(cfg.saida || '').catch(() => voz.ctx.setSinkId('').catch(() => {}));
+}
+
+async function preencherDispositivos() {
+  let devs = [];
+  try { devs = await navigator.mediaDevices.enumerateDevices(); } catch { /* sem suporte */ }
+  const util = (d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications';
+  const entradas = devs.filter((d) => d.kind === 'audioinput' && util(d));
+  const saidas = devs.filter((d) => d.kind === 'audiooutput' && util(d));
+  const opcoes = (lista, nome, atual) => '<option value="">Padrão do sistema</option>' +
+    lista.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || `${nome} ${i + 1}`)}</option>`).join('') +
+    (atual && !lista.some((d) => d.deviceId === atual) ? `<option value="${esc(atual)}">(dispositivo desconectado)</option>` : '');
+  $('#sel-mic').innerHTML = opcoes(entradas, 'Microfone', cfg.mic);
+  $('#sel-mic').value = cfg.mic;
+  $('#sel-saida').innerHTML = opcoes(saidas, 'Saída', cfg.saida);
+  $('#sel-saida').value = cfg.saida;
+  $('#lbl-saida').hidden = !SUPORTA_SAIDA;
+  $('#btn-nomes-disp').hidden = !devs.some((d) => d.kind.startsWith('audio') && !d.label);
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  if ($('#dlg-config').open) preencherDispositivos();
+  aplicarSaida();
+});
+
+// teste do microfone: medidor de nível
+let testeMic = null;
+async function iniciarTesteMic() {
+  pararTesteMic();
+  let stream;
+  try {
+    const ao = voz.canal && voz.mic?.getAudioTracks()[0];
+    if (ao) { const t = ao.clone(); t.enabled = true; stream = new MediaStream([t]); } else stream = await pegarMic();
+  } catch (e) { return aviso('Não consegui acessar o microfone (' + e.name + ').'); }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const an = ctx.createAnalyser();
+  an.fftSize = 1024;
+  ctx.createMediaStreamSource(stream).connect(an);
+  const buf = new Float32Array(an.fftSize);
+  testeMic = { stream, ctx, raf: 0 };
+  const passo = () => {
+    if (!testeMic) return;
+    an.getFloatTimeDomainData(buf);
+    let s = 0;
+    for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+    $('#medidor-nivel').style.width = Math.min(100, Math.sqrt(s / buf.length) * 600) + '%';
+    testeMic.raf = requestAnimationFrame(passo);
+  };
+  passo();
+  $('#btn-testar-mic').textContent = 'Parar teste';
+}
+function pararTesteMic() {
+  if (!testeMic) return;
+  cancelAnimationFrame(testeMic.raf);
+  testeMic.ctx.close().catch(() => {});
+  testeMic.stream.getTracks().forEach((t) => t.stop());
+  testeMic = null;
+  $('#medidor-nivel').style.width = '0';
+  $('#btn-testar-mic').textContent = 'Testar microfone';
+}
+
+// toca três notas no dispositivo de saída escolhido
+async function testarSom() {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const destino = ctx.createMediaStreamDestination();
+  [523, 659, 784].forEach((f, i) => {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = f;
+    const t0 = ctx.currentTime + 0.05 + i * 0.18;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+    o.connect(g).connect(destino);
+    o.start(t0);
+    o.stop(t0 + 0.32);
+  });
+  const el = new Audio();
+  el.srcObject = destino.stream;
+  aplicarSaidaEm(el);
+  try { await el.play(); } catch { /* ignora */ }
+  setTimeout(() => { el.pause(); ctx.close().catch(() => {}); }, 1200);
+}
+
 // ------------------------------------------------------------------ sons
 function som(tipo) {
   try {
-    voz.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
-    const ctx = voz.ctx;
+    const ctx = contexto();
     if (ctx.state === 'suspended') ctx.resume();
     const notas = { entrar: [523, 784], sair: [784, 523], msg: [880], outro_entrou: [660, 880], outro_saiu: [660, 440] }[tipo] || [440];
     notas.forEach((f, i) => {
@@ -705,7 +803,7 @@ async function pegarMic() {
 async function entrarVoz(canalId) {
   if (voz.canal === canalId) return mostrarVista('voz');
   if (voz.canal) sairVoz(true);
-  voz.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+  contexto();
   voz.ctx.resume();
   if (!navigator.mediaDevices?.getUserMedia) {
     aviso('Este navegador só permite microfone em páginas https:// (ou localhost). Você vai entrar só ouvindo.', 8000);
@@ -889,6 +987,7 @@ function tocarAudio(par, stream, tipo) {
   if (!item) {
     const el = document.createElement('audio');
     el.autoplay = true;
+    aplicarSaidaEm(el);
     $('#audios').appendChild(el);
     item = { el, tipo };
     par.audios.set(stream.id, item);
@@ -1115,15 +1214,10 @@ async function abrirConfig(focoPerfil) {
   $('#cfg-senha-atual').value = '';
   $('#cfg-senha-nova').value = '';
   $('#senha-msg').textContent = '';
-  const sel = $('#sel-mic');
-  sel.innerHTML = '<option value="">Padrão do sistema</option>';
-  try {
-    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default');
-    devs.forEach((d, i) => sel.insertAdjacentHTML('beforeend', `<option value="${esc(d.deviceId)}">${esc(d.label || 'Microfone ' + (i + 1))}</option>`));
-  } catch { /* sem permissão */ }
-  sel.value = cfg.mic;
+  await preencherDispositivos();
   dlg.showModal();
-  if (focoPerfil) $('#cfg-nome').focus();
+  if (focoPerfil === 'voz') $('#secao-voz').scrollIntoView({ block: 'start' });
+  else if (focoPerfil) $('#cfg-nome').focus();
 }
 
 function renderRascunhoPerfil() {
@@ -1167,18 +1261,42 @@ $('#btn-salvar-config').addEventListener('click', async () => {
   if ((nome && nome !== p.nome) || rascunho.cor !== p.cor || rascunho.avatar !== p.avatar) {
     enviar({ t: 'perfil', nome: nome || p.nome, cor: rascunho.cor, avatar: rascunho.avatar });
   }
-  const micMudou = $('#sel-mic').value !== cfg.mic || $('#chk-ruido').checked !== cfg.ruido;
-  cfg.mic = $('#sel-mic').value;
-  cfg.ruido = $('#chk-ruido').checked;
   cfg.qualidade = $('#sel-qualidade').value;
   cfg.modo = $('#sel-modo').value;
-  localStorage.setItem('mic', cfg.mic);
-  localStorage.setItem('ruido', cfg.ruido ? '1' : '0');
   localStorage.setItem('qualidade', cfg.qualidade);
   localStorage.setItem('modo', cfg.modo);
   dlg.close();
-  if (micMudou && voz.canal) await trocarMic();
 });
+
+// dispositivos de áudio: valem na hora, sem precisar salvar
+$('#sel-mic').addEventListener('change', async () => {
+  cfg.mic = $('#sel-mic').value;
+  localStorage.setItem('mic', cfg.mic);
+  if (voz.canal) await trocarMic();
+  if (testeMic) iniciarTesteMic();
+});
+$('#chk-ruido').addEventListener('change', async () => {
+  cfg.ruido = $('#chk-ruido').checked;
+  localStorage.setItem('ruido', cfg.ruido ? '1' : '0');
+  if (voz.canal) await trocarMic();
+  if (testeMic) iniciarTesteMic();
+});
+$('#sel-saida').addEventListener('change', () => {
+  cfg.saida = $('#sel-saida').value;
+  localStorage.setItem('saida', cfg.saida);
+  aplicarSaida();
+});
+$('#btn-testar-mic').addEventListener('click', () => (testeMic ? pararTesteMic() : iniciarTesteMic()));
+$('#btn-testar-som').addEventListener('click', testarSom);
+$('#btn-nomes-disp').addEventListener('click', async () => {
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); } catch { /* recusado */ }
+  preencherDispositivos();
+});
+dlg.addEventListener('close', pararTesteMic);
+// botão direito no microfone/fone abre direto as opções de áudio (igual ao Discord)
+for (const id of ['#btn-mudo', '#btn-surdo', '#btn-mudo-call']) {
+  $(id).addEventListener('contextmenu', (e) => { e.preventDefault(); abrirConfig('voz'); });
+}
 $('#btn-fechar-config').addEventListener('click', () => dlg.close());
 $('#chk-notif').addEventListener('change', async (e) => {
   if (e.target.checked) {

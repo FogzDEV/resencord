@@ -16,7 +16,7 @@ const SERVIDOR = process.env.RESENCORD_URL || 'https://resencord.duckdns.org';
 const ORIGEM = new URL(SERVIDOR).origin;
 const ICONE = path.join(__dirname, 'build', 'icon.png');
 const ICONE_BANDEJA = path.join(__dirname, 'build', 'tray.png');
-const PERMISSOES = new Set(['media', 'notifications', 'fullscreen', 'clipboard-sanitized-write', 'display-capture']);
+const PERMISSOES = new Set(['media', 'notifications', 'fullscreen', 'clipboard-sanitized-write', 'display-capture', 'speaker-selection']);
 
 app.setAppUserModelId('com.fogzdev.resencord');
 if (!app.requestSingleInstanceLock()) {

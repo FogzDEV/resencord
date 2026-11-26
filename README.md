@@ -6,6 +6,7 @@ Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento 
 - **Perfil:** foto, nome de exibição e cor. Dá pra trocar a senha e sair da conta.
 - **Chat:** histórico salvo e imagens (botão `+`, Ctrl+V ou arrastar). Dá pra apagar as próprias mensagens. Tem `**negrito**`, `*itálico*`, `` `código` `` e links.
 - **Voz:** mudo, ensurdecer, volume de cada pessoa e destaque em quem está falando.
+- **Dispositivos de áudio:** dá pra escolher o microfone e a saída (fone ou caixa de som) e trocar no meio da call. Tem medidor pra testar o microfone e botão pra testar o som. Atalho: botão direito no ícone do microfone ou do fone.
 - **Tela:** até 1080p/60fps, com áudio, e tela cheia.
 - **Atualização automática:** você manda a versão nova pro GitHub e em até 3 minutos ela está no ar pra todo mundo. O navegador de cada pessoa recarrega sozinho. Quem estiver em call recebe o aviso e é atualizado quando sair, sem cair da call.
 - **Instala como app:** no Chrome/Edge, use o ícone "Instalar" na barra de endereço. No Android, "Adicionar à tela inicial". No iPhone, Compartilhar → "Adicionar à Tela de Início".
