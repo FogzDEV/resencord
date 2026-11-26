@@ -1,0 +1,36 @@
+name: App de computador (Windows)
+
+# Gera o instalador Resencord-Setup.exe e publica na página de Releases do GitHub.
+# Roda quando algo muda na pasta desktop/. Pra lançar uma versão nova do programa,
+# aumente "version" em desktop/package.json (ex: 1.0.0 -> 1.0.1).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/app-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Resencord-Setup
+          path: desktop/dist/Resencord-Setup.exe
+          if-no-files-found: error

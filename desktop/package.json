@@ -1,0 +1,60 @@
+{
+  "name": "resencord-desktop",
+  "productName": "Resencord",
+  "version": "1.0.0",
+  "description": "Resencord para computador",
+  "main": "main.js",
+  "author": "FogzDEV",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "instalador": "electron-builder --win --publish never",
+    "publicar": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": ">=6.3.9"
+  },
+  "devDependencies": {
+    "electron": ">=33.0.0",
+    "electron-builder": ">=25.1.8"
+  },
+  "build": {
+    "appId": "com.fogzdev.resencord",
+    "productName": "Resencord",
+    "artifactName": "Resencord-Setup.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "seletor.html",
+      "seletor-preload.js",
+      "offline.html",
+      "build/icon.png",
+      "build/tray.png"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Resencord",
+      "runAfterFinish": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "FogzDEV",
+        "repo": "resencord",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

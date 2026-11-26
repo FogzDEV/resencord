@@ -90,6 +90,7 @@ async function iniciar() {
     const c = await fetch('/config').then((r) => r.json());
     estado.servidor = c.servidor;
     estado.precisaConvite = c.precisaConvite;
+    estado.linkApp = c.linkApp || '';
   } catch { /* usa padrão */ }
   document.title = estado.servidor;
   document.querySelectorAll('.nome-srv').forEach((el) => { el.textContent = estado.servidor; });
@@ -289,7 +290,7 @@ function tratar(m) {
       if (estado.digitando[msg.canal]) { estado.digitando[msg.canal].delete(msg.uid); renderDigitando(); }
       if (msg.canal === estado.canalAtual && estado.vista === 'chat') anexarMensagem(msg);
       else if (!minha) estado.naoLidas[msg.canal] = (estado.naoLidas[msg.canal] || 0) + 1;
-      if (!minha && document.hidden) { naoLidasTitulo++; atualizarTitulo(); som('msg'); }
+      if (!minha && (document.hidden || !document.hasFocus())) { naoLidasTitulo++; atualizarTitulo(); som('msg'); notificar(msg); }
       renderCanais();
       break;
     }
@@ -338,6 +339,25 @@ function tratar(m) {
     }
   }
 }
+
+// ------------------------------------------------------------------ app de computador e notificações
+const NO_APP = !!window.resencordDesktop;
+function notificar(msg) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!NO_APP && localStorage.getItem('notificacoes') !== '1') return;
+  const p = autorDe(msg);
+  const canal = estado.canais.texto.find((c) => c.id === msg.canal);
+  try {
+    const n = new Notification(`${p.nome} em #${canal ? canal.nome : ''}`, {
+      body: msg.texto ? msg.texto.slice(0, 180) : '📷 Imagem',
+      icon: p.avatar && RE_UPLOAD.test(p.avatar) ? p.avatar : '/icones/app-192.png',
+      tag: 'msg-' + msg.canal,
+      silent: true,
+    });
+    n.onclick = () => { window.focus(); estado.canalAtual = msg.canal; mostrarVista('chat'); n.close(); };
+  } catch { /* sem suporte */ }
+}
+if (NO_APP && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
 
 // ------------------------------------------------------------------ atualização automática
 // Retorna true se a página vai recarregar agora.
@@ -963,7 +983,8 @@ async function alternarTela() {
   try {
     voz.tela = await navigator.mediaDevices.getDisplayMedia({
       video: { height: { ideal: altura, max: altura }, frameRate: { ideal: fps, max: fps } },
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      // restrictOwnAudio: tira do áudio capturado o som do próprio Resencord (as vozes da call), evitando eco
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true, suppressLocalAudioPlayback: false },
       systemAudio: 'include',
       selfBrowserSurface: 'exclude',
     });
@@ -1087,6 +1108,10 @@ async function abrirConfig(focoPerfil) {
   $('#chk-ruido').checked = cfg.ruido;
   $('#sel-qualidade').value = cfg.qualidade;
   $('#sel-modo').value = cfg.modo;
+  $('#chk-notif').checked = window.Notification?.permission === 'granted' && localStorage.getItem('notificacoes') === '1';
+  $('#lbl-notif').hidden = NO_APP || !('Notification' in window);
+  $('#link-app').hidden = NO_APP || !estado.linkApp;
+  if (estado.linkApp) $('#link-app').href = estado.linkApp;
   $('#cfg-senha-atual').value = '';
   $('#cfg-senha-nova').value = '';
   $('#senha-msg').textContent = '';
@@ -1155,6 +1180,13 @@ $('#btn-salvar-config').addEventListener('click', async () => {
   if (micMudou && voz.canal) await trocarMic();
 });
 $('#btn-fechar-config').addEventListener('click', () => dlg.close());
+$('#chk-notif').addEventListener('change', async (e) => {
+  if (e.target.checked) {
+    const r = await Notification.requestPermission().catch(() => 'denied');
+    e.target.checked = r === 'granted';
+  }
+  localStorage.setItem('notificacoes', e.target.checked ? '1' : '0');
+});
 $('#btn-config').addEventListener('click', () => abrirConfig(false));
 $('#btn-perfil').addEventListener('click', () => abrirConfig(true));
 $('#btn-sair-conta').addEventListener('click', () => { dlg.close(); sairDaConta(); });

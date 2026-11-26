@@ -15,6 +15,7 @@
  *   TURN_URL        um ou mais servidores TURN separados por vírgula
  *   TURN_USUARIO    usuário do TURN
  *   TURN_SENHA      senha do TURN
+ *   LINK_APP        link do instalador do app de Windows (vazio = esconde o botão)
  *   DATA_DIR        pasta onde ficam contas, histórico e imagens (padrão ./data)
  *
  * Comandos de administração (rode com o servidor PARADO):
@@ -32,6 +33,7 @@ const crypto = require('crypto');
 const PORT = Number(process.env.PORT) || 3000;
 const CODIGO_CONVITE = process.env.CODIGO_CONVITE || '';
 const NOME_SERVIDOR = process.env.NOME_SERVIDOR || 'Resencord';
+const LINK_APP = process.env.LINK_APP ?? 'https://github.com/FogzDEV/resencord/releases/latest/download/Resencord-Setup.exe';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -567,7 +569,7 @@ const server = http.createServer((req, res) => {
   let p;
   try { p = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
 
-  if (req.method === 'GET' && p === '/config') return json(res, 200, { servidor: NOME_SERVIDOR, precisaConvite: !!CODIGO_CONVITE, versao: VERSAO });
+  if (req.method === 'GET' && p === '/config') return json(res, 200, { servidor: NOME_SERVIDOR, precisaConvite: !!CODIGO_CONVITE, versao: VERSAO, linkApp: LINK_APP });
   // usado pelo atualizador automático (só responde pra própria máquina, nunca pela internet)
   if (req.method === 'GET' && p === '/status') {
     const local = /^(::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];

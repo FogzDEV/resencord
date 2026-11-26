@@ -10,7 +10,24 @@ Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento 
 - **Atualização automática:** você manda a versão nova pro GitHub e em até 3 minutos ela está no ar pra todo mundo. O navegador de cada pessoa recarrega sozinho. Quem estiver em call recebe o aviso e é atualizado quando sair, sem cair da call.
 - **Instala como app:** no Chrome/Edge, use o ícone "Instalar" na barra de endereço. No Android, "Adicionar à tela inicial". No iPhone, Compartilhar → "Adicionar à Tela de Início".
 
-O projeto não usa nenhuma biblioteca externa: só precisa do Node.js 18 ou mais novo.
+O servidor não usa nenhuma biblioteca externa: só precisa do Node.js 18 ou mais novo.
+
+## App de computador (Windows)
+
+Além do site, tem um app de Windows com instalador: **[Resencord-Setup.exe](https://github.com/FogzDEV/resencord/releases/latest/download/Resencord-Setup.exe)**. O link também aparece nas configurações do site, no botão "Baixar app para Windows".
+
+O app abre o mesmo Resencord numa janela própria, então o chat e a call atualizam sozinhos junto com o servidor. Além disso, ele tem:
+- **Escolher a tela:** uma janela própria pra escolher a tela ou a janela a transmitir, com miniaturas.
+- **Som do PC na transmissão:** dá pra mandar o som do jogo ou do filme junto. Se alguém ouvir eco da própria voz, desmarque a opção.
+- **Atalhos dentro do jogo:** **Ctrl+Shift+M** (silenciar) e **Ctrl+Shift+D** (ensurdecer) funcionam mesmo com o jogo em primeiro plano.
+- **Bandeja do sistema:** fechar a janela deixa o app rodando perto do relógio. Pelo menu de lá dá pra marcar "Iniciar com o Windows".
+- **Notificações:** aviso de mensagem nova, e o ícone pisca na barra de tarefas.
+- **Call sem engasgo:** a call e a transmissão continuam lisas com a janela minimizada.
+- **Atualiza sozinho:** quando sai uma versão nova do programa, ele baixa e instala ao fechar.
+
+O instalador é montado automaticamente pelo GitHub (aba **Actions**) sempre que algo muda na pasta `desktop/`. Pra lançar uma versão nova do programa, aumente o `"version"` em `desktop/package.json` (ex.: `1.0.0` → `1.0.1`). Mudanças só no site **não** precisam de versão nova do programa.
+
+> O instalador não tem assinatura digital paga, então na primeira vez o Windows pode mostrar "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**.
 
 ---
 

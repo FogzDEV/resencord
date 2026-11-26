@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Compartilhar tela</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; background: #313338; color: #dbdee1; display: flex; flex-direction: column; height: 100vh; }
+    header { padding: 18px 20px 0; }
+    h1 { margin: 0 0 12px; font-size: 20px; color: #f2f3f5; }
+    .abas { display: flex; gap: 4px; border-bottom: 1px solid #3f4147; }
+    .abas button { background: none; border: 0; color: #949ba4; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; }
+    .abas button.ativa { color: #f2f3f5; border-bottom-color: #5865f2; }
+    main { flex: 1; overflow-y: auto; padding: 16px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; align-content: start; }
+    .fonte { background: #2b2d31; border: 2px solid transparent; border-radius: 8px; padding: 8px; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+    .fonte:hover { background: #35373c; }
+    .fonte.sel { border-color: #5865f2; background: #35373c; }
+    .fonte .mini { width: 100%; aspect-ratio: 16 / 9; background: #1e1f22 center / contain no-repeat; border-radius: 4px; }
+    .fonte .nome { display: flex; align-items: center; gap: 6px; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fonte .nome img { width: 16px; height: 16px; flex-shrink: 0; }
+    .fonte .nome span { overflow: hidden; text-overflow: ellipsis; }
+    .vazio { color: #949ba4; grid-column: 1 / -1; text-align: center; padding: 40px; }
+    footer { padding: 14px 20px; background: #2b2d31; display: flex; align-items: center; gap: 12px; }
+    label { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; }
+    label input { width: 18px; height: 18px; accent-color: #5865f2; }
+    label small { display: block; color: #949ba4; font-size: 12px; }
+    .btn { border: 0; border-radius: 4px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer; color: #fff; background: #4e5058; }
+    .btn.primario { background: #5865f2; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Compartilhar tela</h1>
+    <div class="abas">
+      <button type="button" data-tipo="tela" class="ativa">Telas</button>
+      <button type="button" data-tipo="janela">Janelas</button>
+    </div>
+  </header>
+  <main id="lista"></main>
+  <footer>
+    <label id="lbl-audio" hidden>
+      <input type="checkbox" id="chk-audio">
+      <span>Compartilhar o som do PC
+        <small>Leva todo o som do computador. Se a galera ouvir eco da própria voz, desmarque.</small></span>
+    </label>
+    <span style="flex:1" id="espaco"></span>
+    <button type="button" class="btn" id="cancelar">Cancelar</button>
+    <button type="button" class="btn primario" id="compartilhar" disabled>Compartilhar</button>
+  </footer>
+  <script>
+    let fontes = [];
+    let tipo = 'tela';
+    let selecionada = null;
+    const lista = document.getElementById('lista');
+    const btn = document.getElementById('compartilhar');
+
+    function render() {
+      const itens = fontes.filter((f) => f.tipo === tipo);
+      lista.textContent = '';
+      if (!itens.length) {
+        const v = document.createElement('div');
+        v.className = 'vazio';
+        v.textContent = tipo === 'tela' ? 'Nenhuma tela encontrada.' : 'Nenhuma janela aberta.';
+        lista.appendChild(v);
+      }
+      for (const f of itens) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fonte' + (f.id === selecionada ? ' sel' : '');
+        const mini = document.createElement('div');
+        mini.className = 'mini';
+        if (f.miniatura) mini.style.backgroundImage = `url("${f.miniatura}")`;
+        const nome = document.createElement('div');
+        nome.className = 'nome';
+        if (f.icone) { const i = document.createElement('img'); i.src = f.icone; nome.appendChild(i); }
+        const s = document.createElement('span');
+        s.textContent = f.nome;
+        nome.appendChild(s);
+        b.append(mini, nome);
+        b.onclick = () => { selecionada = f.id; btn.disabled = false; render(); };
+        b.ondblclick = () => { selecionada = f.id; compartilhar(); };
+        lista.appendChild(b);
+      }
+    }
+    function compartilhar() {
+      if (!selecionada) return;
+      window.seletor.escolher({ id: selecionada, audio: document.getElementById('chk-audio').checked });
+    }
+    document.querySelectorAll('.abas button').forEach((b) => {
+      b.onclick = () => {
+        tipo = b.dataset.tipo;
+        document.querySelectorAll('.abas button').forEach((x) => x.classList.toggle('ativa', x === b));
+        render();
+      };
+    });
+    document.getElementById('cancelar').onclick = () => window.seletor.escolher(null);
+    btn.onclick = compartilhar;
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') window.seletor.escolher(null);
+      if (e.key === 'Enter') compartilhar();
+    });
+    window.seletor.listar().then((r) => {
+      fontes = r.fontes;
+      if (r.podeAudio) { document.getElementById('lbl-audio').hidden = false; document.getElementById('espaco').hidden = true; }
+      const telas = fontes.filter((f) => f.tipo === 'tela');
+      if (telas.length === 1) { selecionada = telas[0].id; btn.disabled = false; }
+      render();
+    });
+  </script>
+</body>
+</html>
