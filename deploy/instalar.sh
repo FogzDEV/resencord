@@ -54,6 +54,17 @@ NOME_SERVIDOR="${NOME_ARG:-${NOME_SERVIDOR:-Resencord}}"
 CODIGO_CONVITE="${CODIGO_CONVITE:-$(aleatorio 5)}"
 TURN_SENHA="${TURN_SENHA:-$(aleatorio 16)}"
 
+# ------------------------------------------------------------ memória extra (VMs de 1 GB)
+MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+if [ "$MEM_MB" -lt 2000 ] && [ "$(awk 'NR>1' /proc/swaps | wc -l)" -eq 0 ]; then
+  passo "Pouca RAM (${MEM_MB} MB): criando 2 GB de swap"
+  fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+  chmod 600 /swapfile
+  mkswap /swapfile >/dev/null
+  swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 # ------------------------------------------------------------ pacotes
 passo "Instalando pacotes básicos"
 if command -v apt-get >/dev/null; then
