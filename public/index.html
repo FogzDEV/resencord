@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Resencord</title>
+  <meta name="theme-color" content="#1e1f22">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icones/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="/icones/favicon-64.png">
+  <link rel="apple-touch-icon" href="/icones/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <!-- Login / cadastro -->
+  <div id="login" class="login" hidden>
+    <div class="login-fundo" aria-hidden="true"></div>
+
+    <form id="form-entrar" class="login-card" autocomplete="on" novalidate>
+      <div class="login-marca"><img class="logo-img" src="/icones/logo.png" alt="Resencord"></div>
+      <h1>Boas-vindas de volta!</h1>
+      <p class="sub">Que bom te ver de novo no <b class="nome-srv">Resencord</b>!</p>
+      <label><span>Nome de usuário <span class="obrig">*</span></span>
+        <input id="ent-usuario" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <label><span>Senha <span class="obrig">*</span></span>
+        <input id="ent-senha" name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <div id="ent-erro" class="erro" role="alert"></div>
+      <button type="submit" class="btn primario grande">Entrar</button>
+      <p class="troca">Precisa de uma conta? <a href="#" id="ir-cadastro">Registre-se</a></p>
+    </form>
+
+    <form id="form-cadastro" class="login-card" autocomplete="on" novalidate hidden>
+      <div class="login-marca"><img class="logo-img" src="/icones/logo.png" alt="Resencord"></div>
+      <h1>Criar uma conta</h1>
+      <p class="sub">Bora entrar pro <b class="nome-srv">Resencord</b>.</p>
+      <label>Nome de exibição
+        <input id="cad-nome" maxlength="32" autocomplete="nickname" placeholder="Como a galera te chama">
+      </label>
+      <label><span>Nome de usuário <span class="obrig">*</span></span>
+        <input id="cad-usuario" name="username" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        <small>Usado pra entrar. Letras minúsculas, números, ponto ou _ (3 a 20).</small>
+      </label>
+      <label><span>Senha <span class="obrig">*</span></span>
+        <input id="cad-senha" name="new-password" type="password" autocomplete="new-password" required>
+        <small>Pelo menos 6 caracteres.</small>
+      </label>
+      <label><span>Confirmar senha <span class="obrig">*</span></span>
+        <input id="cad-senha2" type="password" autocomplete="new-password" required>
+      </label>
+      <label id="lbl-convite"><span>Código de convite <span class="obrig">*</span></span>
+        <input id="cad-convite" autocomplete="off" spellcheck="false">
+        <small>Peça pra quem montou o servidor.</small>
+      </label>
+      <div id="cad-erro" class="erro" role="alert"></div>
+      <button type="submit" class="btn primario grande">Criar conta</button>
+      <p class="troca">Já tem uma conta? <a href="#" id="ir-entrar">Entrar</a></p>
+    </form>
+  </div>
+
+  <div id="carregando" class="carregando"><img class="logo-img pulsando" src="/icones/logo.png" alt="Carregando"></div>
+
+  <!-- App -->
+  <div id="app" class="app" hidden>
+    <aside id="lateral" class="lateral">
+      <header class="lateral-topo"><img class="logo-topo" src="/icones/logo.png" alt=""><span id="nome-servidor">Resencord</span></header>
+      <nav class="canais">
+        <div class="secao">Canais de texto</div>
+        <ul id="lista-texto" class="lista-canais"></ul>
+        <div class="secao">Canais de voz</div>
+        <ul id="lista-voz" class="lista-canais"></ul>
+      </nav>
+
+      <div id="painel-voz" class="painel-voz" hidden>
+        <div class="pv-info">
+          <div class="pv-status" id="pv-status">Voz conectada</div>
+          <button class="pv-canal" id="pv-canal" type="button"></button>
+        </div>
+        <button id="btn-tela-lat" class="icone" type="button" title="Compartilhar tela" data-icone="tela"></button>
+        <button id="btn-desconectar" class="icone" type="button" title="Desconectar" data-icone="desligar"></button>
+      </div>
+
+      <div class="painel-usuario">
+        <button id="btn-perfil" class="pu-perfil" type="button" title="Editar perfil">
+          <span id="meu-avatar"></span>
+          <span class="pu-textos"><span class="pu-nome" id="meu-nome"></span><span class="pu-usuario" id="meu-usuario"></span></span>
+        </button>
+        <button id="btn-mudo" class="icone" type="button" title="Silenciar microfone" data-icone="mic"></button>
+        <button id="btn-surdo" class="icone" type="button" title="Ensurdecer" data-icone="fone"></button>
+        <button id="btn-config" class="icone" type="button" title="Configurações" data-icone="engrenagem"></button>
+      </div>
+    </aside>
+    <div id="sombra" class="sombra"></div>
+
+    <main class="principal">
+      <header class="topo">
+        <button id="btn-menu" class="icone menu" type="button" title="Canais" data-icone="menu"></button>
+        <span id="titulo-icone" class="titulo-icone">#</span>
+        <span id="titulo-canal" class="titulo-canal"></span>
+        <span id="conexao" class="conexao" hidden>Reconectando…</span>
+      </header>
+
+      <section id="vista-chat" class="vista-chat">
+        <div id="mensagens" class="mensagens"></div>
+        <div class="rodape-chat">
+          <form id="form-msg" class="compositor">
+            <button type="button" id="btn-anexo" class="icone anexo" title="Enviar imagem" data-icone="mais"></button>
+            <input type="file" id="in-arquivo" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+            <textarea id="in-msg" rows="1" maxlength="4000" placeholder="Conversar em #geral"></textarea>
+          </form>
+          <div class="digitando" id="digitando"></div>
+        </div>
+        <div id="soltar" class="soltar" hidden>Solte a imagem para enviar</div>
+      </section>
+
+      <section id="vista-voz" class="vista-voz" hidden>
+        <div id="telas" class="telas"></div>
+        <div id="pessoas" class="pessoas"></div>
+        <div class="barra-call">
+          <button id="btn-mudo-call" class="redondo" type="button" title="Silenciar microfone" data-icone="mic"></button>
+          <button id="btn-tela" class="redondo" type="button" title="Compartilhar tela" data-icone="tela"></button>
+          <button id="btn-sair-call" class="redondo perigo" type="button" title="Sair da call" data-icone="desligar"></button>
+        </div>
+      </section>
+    </main>
+
+    <aside id="membros" class="membros"></aside>
+  </div>
+
+  <div id="banner-versao" class="banner-versao" hidden>
+    Saiu uma versão nova do app. Ela entra quando você sair da call.
+    <button type="button" id="btn-atualizar-agora" class="btn pequeno">Atualizar agora</button>
+  </div>
+
+  <div id="audios" hidden></div>
+  <div id="aviso" class="aviso" hidden></div>
+
+  <dialog id="dlg-config" class="dialogo">
+    <div class="dlg-cab">
+      <h2>Configurações</h2>
+      <button type="button" class="icone fechar" id="btn-fechar-config" title="Fechar">✕</button>
+    </div>
+    <div class="dlg-corpo">
+      <section class="dlg-secao" id="secao-perfil">
+        <h3>Meu perfil</h3>
+        <div class="perfil-edicao">
+          <div class="perfil-foto">
+            <span id="cfg-avatar"></span>
+            <div class="perfil-foto-botoes">
+              <button type="button" class="btn pequeno" id="btn-foto">Trocar foto</button>
+              <button type="button" class="btn pequeno link" id="btn-tirar-foto">Remover</button>
+              <input type="file" id="in-foto" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+            </div>
+          </div>
+          <div class="perfil-campos">
+            <label>Nome de exibição <input id="cfg-nome" maxlength="32"></label>
+            <div class="rotulo-campo">Cor</div>
+            <div id="cfg-cores" class="cores"></div>
+            <div class="cfg-usuario">Usuário: <b id="cfg-usuario"></b></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="dlg-secao">
+        <h3>Voz e vídeo</h3>
+        <label>Microfone <select id="sel-mic"></select></label>
+        <label class="check"><input type="checkbox" id="chk-ruido" checked> Supressão de ruído e eco</label>
+        <div class="dois">
+          <label>Qualidade da tela
+            <select id="sel-qualidade">
+              <option value="720-30">720p · 30 fps (recomendado)</option>
+              <option value="1080-30">1080p · 30 fps</option>
+              <option value="1080-60">1080p · 60 fps (internet boa)</option>
+            </select>
+          </label>
+          <label>Otimizar a tela para
+            <select id="sel-modo">
+              <option value="motion">Movimento (jogos, vídeos)</option>
+              <option value="detail">Nitidez (texto, código)</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="dlg-secao">
+        <h3>Trocar senha</h3>
+        <form id="form-senha" class="dois" autocomplete="off">
+          <label>Senha atual <input id="cfg-senha-atual" type="password" autocomplete="current-password"></label>
+          <label>Nova senha <input id="cfg-senha-nova" type="password" autocomplete="new-password"></label>
+          <div class="linha-senha">
+            <button type="submit" class="btn pequeno">Trocar senha</button>
+            <span id="senha-msg" class="msg-senha"></span>
+          </div>
+        </form>
+      </section>
+    </div>
+    <div class="dlg-rodape">
+      <button type="button" class="btn perigo-txt" id="btn-sair-conta">Sair da conta</button>
+      <button type="button" class="btn primario" id="btn-salvar-config">Salvar</button>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
