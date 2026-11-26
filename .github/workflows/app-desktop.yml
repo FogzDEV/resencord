@@ -26,9 +26,20 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - run: npx electron-builder --win --publish always
+      - run: npx electron-builder --win --publish never
+      - name: Publicar na página de Releases
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "A versão v$V já está publicada. Pra lançar outra, aumente \"version\" em desktop/package.json."
+          else
+            gh release create "v$V" dist/Resencord-Setup.exe dist/Resencord-Setup.exe.blockmap dist/latest.yml \
+              --target "$GITHUB_SHA" --title "Resencord $V" \
+              --notes "Baixe o **Resencord-Setup.exe** abaixo e instale. Depois disso o app se atualiza sozinho."
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Resencord-Setup
