@@ -18,6 +18,8 @@ const ICONES = {
   mais: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2z"/>',
   menu: '<path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/>',
   tela_cheia: '<path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>',
+  responder: '<path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z"/>',
+  alto_off: '<path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/>',
   lixo: '<path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>',
   mic_off: '<path d="M19 11h-2c0 .74-.16 1.43-.43 2.05l1.47 1.47A6.9 6.9 0 0 0 19 11zm-4 .17V5a3 3 0 0 0-5.94-.59L15 10.34v.83zM4.27 3 3 4.27l6 6V11a3 3 0 0 0 4.07 2.8l1.65 1.65A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.92V21h2v-3.08a7 7 0 0 0 2.75-.96L19.73 21 21 19.73 4.27 3z"/>',
   fone_off: '<path d="M12 3a9 9 0 0 0-7.3 3.74l1.44 1.44A7 7 0 0 1 19 12v1h-3v3.17L19.83 20A2 2 0 0 0 21 18.17V12a9 9 0 0 0-9-9zM2.1 2.1.69 3.51l2.9 2.9A8.96 8.96 0 0 0 3 12v7a2 2 0 0 0 2 2h3v-8H5v-1c0-1.26.34-2.44.92-3.46l13.57 13.57 1.41-1.41L2.1 2.1z"/>',
@@ -34,7 +36,10 @@ const estado = {
   canais: { texto: [], voz: [] },
   mensagens: {},
   perfis: {},
-  online: new Set(),
+  presenca: new Map(), // uid -> 'online' | 'ausente' | 'ocupado'
+  meuStatus: 'online',
+  convite: '',
+  respondendo: null,
   voz: {},
   ice: [],
   canalAtual: null,
@@ -48,6 +53,9 @@ const estado = {
 const cfg = {
   mic: localStorage.getItem('mic') || '',
   saida: localStorage.getItem('saida') || '',
+  portao: Number(localStorage.getItem('portao') ?? 40),
+  portaoAuto: localStorage.getItem('portaoAuto') === '1',
+  antiClique: localStorage.getItem('antiClique') !== '0',
   ruido: localStorage.getItem('ruido') !== '0',
   qualidade: localStorage.getItem('qualidade') || '720-30',
   modo: localStorage.getItem('modo') || 'motion',
@@ -64,6 +72,8 @@ const voz = {
   analisadores: new Map(),
   falando: new Set(),
   volumes: lerJSON('volumes', {}),
+  mutados: new Set(lerJSON('mutados', [])),
+  mestre: null,
   anteriores: new Set(),
 };
 function lerJSON(k, padrao) { try { return JSON.parse(localStorage.getItem(k)) || padrao; } catch { return padrao; } }
@@ -248,6 +258,17 @@ function tratar(m) {
       mostrarLogin('entrar');
       $('#ent-erro').textContent = m.msg;
       break;
+    case 'aviso':
+      aviso(m.msg);
+      break;
+    case 'meu-status':
+      estado.meuStatus = m.status;
+      renderUsuario();
+      break;
+    case 'convite':
+      estado.convite = m.codigo;
+      renderAdmin();
+      break;
     case 'bemvindo': {
       tentativas = 0;
       if (estado.versao && m.versao !== estado.versao && novaVersao()) return;
@@ -260,7 +281,10 @@ function tratar(m) {
       estado.canais = m.canais;
       estado.mensagens = m.historico;
       estado.perfis = Object.fromEntries(m.perfis.map((p) => [p.id, p]));
-      estado.online = new Set(m.online);
+      estado.presenca = new Map(m.online.map((o) => [o.uid, o.status]));
+      estado.meuStatus = m.meuStatus || 'online';
+      estado.convite = m.convite || '';
+      ausenteAuto = false;
       estado.voz = m.voz;
       estado.ice = m.ice;
       if (!estado.canalAtual || !m.canais.texto.some((c) => c.id === estado.canalAtual)) estado.canalAtual = m.canais.texto[0]?.id;
@@ -291,7 +315,11 @@ function tratar(m) {
       if (estado.digitando[msg.canal]) { estado.digitando[msg.canal].delete(msg.uid); renderDigitando(); }
       if (msg.canal === estado.canalAtual && estado.vista === 'chat') anexarMensagem(msg);
       else if (!minha) estado.naoLidas[msg.canal] = (estado.naoLidas[msg.canal] || 0) + 1;
-      if (!minha && (document.hidden || !document.hasFocus())) { naoLidasTitulo++; atualizarTitulo(); som('msg'); notificar(msg); }
+      if (!minha && (document.hidden || !document.hasFocus())) {
+        naoLidasTitulo++;
+        atualizarTitulo();
+        if (estado.meuStatus !== 'ocupado') { som('msg'); notificar(msg); }
+      }
       renderCanais();
       break;
     }
@@ -305,6 +333,8 @@ function tratar(m) {
     }
     case 'perfil':
       estado.perfis[m.perfil.id] = m.perfil;
+      if (m.perfil.id === estado.uid && $('#dlg-config').open) $('#secao-admin').hidden = !m.perfil.admin;
+      renderAdmin();
       renderCanais();
       renderMembros();
       renderUsuario();
@@ -312,8 +342,9 @@ function tratar(m) {
       else renderVistaVoz();
       break;
     case 'online':
-      estado.online = new Set(m.online);
+      estado.presenca = new Map(m.online.map((o) => [o.uid, o.status]));
       renderMembros();
+      renderUsuario();
       break;
     case 'voz':
       estado.voz = m.voz;
@@ -417,9 +448,10 @@ function renderCanais() {
     return `<li><div class="canal${ativo ? ' ativo' : ''}" data-voz="${c.id}">${icone('alto')}<span class="nome">${esc(c.nome)}</span></div>
       <ul class="participantes-voz">${ps.map((u) => {
         const p = perfil(u.uid);
-        return `<li class="participante${voz.falando.has(u.id) ? ' falando' : ''}" data-fala="${u.id}">
+        const mutadoLocal = voz.mutados.has(u.uid) && u.uid !== estado.uid;
+        return `<li class="participante${voz.falando.has(u.id) ? ' falando' : ''}" data-fala="${u.id}" data-uid="${u.uid}">
         ${htmlAvatar(p, 'mini')}<span class="nome">${esc(p.nome)}</span>
-        ${u.tela ? '<span class="ao-vivo">AO VIVO</span>' : ''}${u.surdo ? icone('fone_off') : u.mudo ? icone('mic_off') : ''}</li>`;
+        ${u.tela ? '<span class="ao-vivo">AO VIVO</span>' : ''}${mutadoLocal ? `<span class="mutado-local" title="Silenciado por você">${icone('alto_off')}</span>` : ''}${u.surdo ? icone('fone_off') : u.mudo ? icone('mic_off') : ''}</li>`;
       }).join('')}</ul></li>`;
   }).join('');
   $('#painel-voz').hidden = !voz.canal;
@@ -430,6 +462,7 @@ function renderCanais() {
 $('#lista-texto').addEventListener('click', (e) => {
   const li = e.target.closest('[data-texto]');
   if (!li) return;
+  if (estado.canalAtual !== li.dataset.texto) cancelarResposta();
   estado.canalAtual = li.dataset.texto;
   mostrarVista('chat');
   if (matchMedia('(min-width: 701px)').matches) $('#in-msg').focus();
@@ -442,13 +475,19 @@ $('#pv-canal').addEventListener('click', () => mostrarVista('voz'));
 $('#btn-menu').addEventListener('click', () => $('#lateral').classList.toggle('aberta'));
 $('#sombra').addEventListener('click', () => $('#lateral').classList.remove('aberta'));
 
+function statusDe(uid) {
+  if (uid === estado.uid && estado.meuStatus === 'invisivel') return 'invisivel';
+  return estado.presenca.get(uid) || null;
+}
+const NOMES_STATUS = { online: 'Online', ausente: 'Ausente', ocupado: 'Não perturbe', invisivel: 'Invisível' };
 function renderMembros() {
   const emVoz = new Set(Object.values(estado.voz).flat().map((u) => u.uid));
-  const todos = Object.values(estado.perfis).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-  const on = todos.filter((p) => estado.online.has(p.id));
-  const off = todos.filter((p) => !estado.online.has(p.id));
-  const item = (p, online) => `<div class="membro${online ? '' : ' offline'}" title="@${esc(p.usuario)}">${htmlAvatar(p, 'pequeno')}
-    <span class="nome">${esc(p.nome)}${p.id === estado.uid ? ' <small>(você)</small>' : ''}</span>${emVoz.has(p.id) ? icone('alto') : ''}</div>`;
+  const todos = Object.values(estado.perfis).filter((p) => !p.banida).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const on = todos.filter((p) => estado.presenca.has(p.id) || (p.id === estado.uid && estado.meuStatus === 'invisivel'));
+  const off = todos.filter((p) => !on.includes(p));
+  const item = (p, online) => `<div class="membro${online ? ' st-' + statusDe(p.id) : ' offline'}" data-uid="${p.id}" title="@${esc(p.usuario)}${online ? ' · ' + NOMES_STATUS[statusDe(p.id)] : ''}">${htmlAvatar(p, 'pequeno')}
+    <span class="textos"><span class="nome">${esc(p.nome)}${p.admin ? '<span class="coroa" title="Administrador(a)">👑</span>' : ''}${p.id === estado.uid ? ' <small>(você)</small>' : ''}</span>
+    ${p.statusTexto && online ? `<span class="status-txt">${esc(p.statusTexto)}</span>` : ''}</span>${emVoz.has(p.id) ? icone('alto') : ''}</div>`;
   $('#membros').innerHTML = `<div class="secao">Online — ${on.length}</div>${on.map((p) => item(p, true)).join('')}` +
     (off.length ? `<div class="secao">Offline — ${off.length}</div>${off.map((p) => item(p, false)).join('')}` : '');
 }
@@ -458,8 +497,10 @@ function renderUsuario() {
   const p = eu();
   $('#meu-avatar').innerHTML = htmlAvatar(p, 'pequeno');
   $('#meu-avatar').dataset.fala = estado.cid;
+  $('#meu-avatar').className = 'pu-av st-' + (statusDe(estado.uid) || estado.meuStatus);
   $('#meu-nome').textContent = p.nome;
-  $('#meu-usuario').textContent = '@' + p.usuario;
+  const st = statusDe(estado.uid) || estado.meuStatus;
+  $('#meu-usuario').textContent = p.statusTexto || (st && st !== 'online' ? NOMES_STATUS[st] : '@' + p.usuario);
   atualizarBotoes();
 }
 
@@ -523,20 +564,28 @@ function formatar(texto) {
 
 const autorDe = (m) => (m.uid && estado.perfis[m.uid]) || { id: m.uid, nome: m.autor || 'Alguém', cor: m.cor, avatar: null };
 
+const podeApagar = (m) => !!m.uid && (m.uid === estado.uid || !!eu().admin);
 function htmlMensagem(m, anterior) {
   const novoDia = !anterior || new Date(anterior.ts).toDateString() !== new Date(m.ts).toDateString();
   const mesmoAutor = anterior && (m.uid ? anterior.uid === m.uid : anterior.autor === m.autor);
-  const agrupada = !novoDia && mesmoAutor && m.ts - anterior.ts < 7 * 60 * 1000;
+  const agrupada = !m.resposta && !novoDia && mesmoAutor && m.ts - anterior.ts < 7 * 60 * 1000;
   const img = m.imagem && RE_UPLOAD.test(m.imagem)
-    ? `<a href="${m.imagem}" target="_blank" rel="noopener"><img class="img-msg" src="${m.imagem}" loading="lazy" alt="imagem enviada"></a>` : '';
+    ? `<a href="${m.imagem}" class="link-img" target="_blank" rel="noopener"><img class="img-msg" src="${m.imagem}" loading="lazy" alt="imagem enviada"></a>` : '';
   const corpo = (m.texto ? `<div class="texto">${formatar(m.texto)}</div>` : '') + img;
   const sep = novoDia ? `<div class="separador-dia">${fmtDia.format(new Date(m.ts))}</div>` : '';
-  const acoes = m.uid && m.uid === estado.uid
-    ? `<div class="acoes-msg"><button type="button" data-apagar="${esc(m.id)}" title="Apagar mensagem">${icone('lixo')}</button></div>` : '';
-  if (agrupada) return `${sep}<div class="msg agrupada"><span class="hora-lateral">${fmtHora.format(new Date(m.ts))}</span><div class="conteudo">${corpo}</div>${acoes}</div>`;
+  const acoes = `<div class="acoes-msg"><button type="button" class="resp" data-responder="${esc(m.id)}" title="Responder">${icone('responder')}</button>` +
+    (podeApagar(m) ? `<button type="button" data-apagar="${esc(m.id)}" title="Apagar mensagem">${icone('lixo')}</button>` : '') + '</div>';
+  const citou = m.resposta && m.resposta.uid === estado.uid && m.uid !== estado.uid ? ' me-citou' : '';
+  if (agrupada) return `${sep}<div class="msg agrupada" data-id="${esc(m.id)}"><span class="hora-lateral">${fmtHora.format(new Date(m.ts))}</span><div class="conteudo">${corpo}</div>${acoes}</div>`;
   const p = autorDe(m);
-  return `${sep}<div class="msg">${htmlAvatar(p)}<div class="conteudo">
-    <div class="cab"><span class="autor" style="color:${corSegura(p.cor)}">${esc(p.nome)}</span><span class="hora">${rotuloData(m.ts)}</span></div>${corpo}</div>${acoes}</div>`;
+  let resp = '';
+  if (m.resposta) {
+    const pr = autorDe({ uid: m.resposta.uid, autor: m.resposta.autor });
+    resp = `<div class="msg-resposta" data-ir="${esc(m.resposta.id)}">${icone('responder')}${htmlAvatar(pr, 'mini')}<b style="color:${corSegura(pr.cor)}">${esc(pr.nome)}</b>
+      <span class="trecho">${m.resposta.texto ? esc(m.resposta.texto) : '📷 Imagem'}</span></div>`;
+  }
+  return `${sep}<div class="msg${citou}" data-id="${esc(m.id)}">${htmlAvatar(p)}<div class="conteudo">${resp}
+    <div class="cab"><span class="autor" data-uid="${esc(m.uid || '')}" style="color:${corSegura(p.cor)}">${esc(p.nome)}</span><span class="hora">${rotuloData(m.ts)}</span></div>${corpo}</div>${acoes}</div>`;
 }
 
 function renderMensagens(manterRolagem) {
@@ -571,10 +620,66 @@ function rolarFim() {
   });
 }
 
+const msgPorId = (id) => (estado.mensagens[estado.canalAtual] || []).find((x) => x.id === id);
+function apagarMensagem(id, semPerguntar) {
+  if (semPerguntar || confirm('Apagar esta mensagem?')) enviar({ t: 'apagar', canal: estado.canalAtual, id });
+}
+function responderA(m) {
+  if (!m) return;
+  estado.respondendo = m;
+  $('#resp-nome').textContent = autorDe(m).nome;
+  $('#barra-resposta').hidden = false;
+  inMsg.focus();
+}
+function cancelarResposta() {
+  estado.respondendo = null;
+  $('#barra-resposta').hidden = true;
+}
+$('#resp-cancelar').addEventListener('click', cancelarResposta);
+function irParaMensagem(id) {
+  const el = $('#mensagens').querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (!el) return aviso('Essa mensagem é antiga demais ou foi apagada.');
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.remove('destaque');
+  void el.offsetWidth;
+  el.classList.add('destaque');
+}
 $('#mensagens').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-apagar]');
-  if (!b) return;
-  if (e.shiftKey || confirm('Apagar esta mensagem?')) enviar({ t: 'apagar', canal: estado.canalAtual, id: b.dataset.apagar });
+  const apagar = e.target.closest('[data-apagar]');
+  if (apagar) return apagarMensagem(apagar.dataset.apagar, e.shiftKey);
+  const resp = e.target.closest('[data-responder]');
+  if (resp) return responderA(msgPorId(resp.dataset.responder));
+  const ir = e.target.closest('[data-ir]');
+  if (ir) return irParaMensagem(ir.dataset.ir);
+  const img = e.target.closest('a.link-img');
+  if (img && !e.ctrlKey && !e.metaKey) { e.preventDefault(); abrirVisor(img.href); return; }
+  const autor = e.target.closest('.autor[data-uid], .msg > .avatar');
+  if (autor) {
+    const uid = autor.dataset.uid || msgPorId(autor.closest('.msg').dataset.id)?.uid;
+    if (uid && estado.perfis[uid]) menuUsuario(uid, e.clientX, e.clientY);
+  }
+});
+$('#mensagens').addEventListener('contextmenu', (e) => {
+  const el = e.target.closest('.msg[data-id]');
+  if (!el || e.target.closest('a[href]:not(.link-img)')) return;
+  const m = msgPorId(el.dataset.id);
+  if (!m) return;
+  e.preventDefault();
+  let h = `<button type="button" class="item" data-a="responder">${icone('responder')} Responder</button>`;
+  if (m.texto) h += `<button type="button" class="item" data-a="copiar">Copiar texto</button>`;
+  if (m.imagem) h += `<button type="button" class="item" data-a="imagem">Abrir imagem</button>`;
+  if (podeApagar(m)) h += `<div class="sep"></div><button type="button" class="item perigo" data-a="apagar">${icone('lixo')} Apagar mensagem</button>`;
+  abrirMenu(e.clientX, e.clientY, h, (menu) => {
+    menu.addEventListener('click', (ev) => {
+      const a2 = ev.target.closest('[data-a]')?.dataset.a;
+      if (!a2) return;
+      fecharMenu();
+      if (a2 === 'responder') responderA(m);
+      if (a2 === 'copiar') navigator.clipboard?.writeText(m.texto).then(() => aviso('Texto copiado.'));
+      if (a2 === 'imagem') abrirVisor(m.imagem);
+      if (a2 === 'apagar') apagarMensagem(m.id);
+    });
+  });
 });
 
 function renderDigitando() {
@@ -597,6 +702,7 @@ inMsg.addEventListener('input', () => {
   }
 });
 inMsg.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && estado.respondendo) { cancelarResposta(); return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     enviarTexto();
@@ -607,10 +713,11 @@ function enviarTexto() {
   const texto = inMsg.value.trim();
   if (!texto) return;
   if (!ws || ws.readyState !== 1) return aviso('Sem conexão com o servidor. Tentando reconectar…');
-  enviar({ t: 'msg', canal: estado.canalAtual, texto });
+  enviar({ t: 'msg', canal: estado.canalAtual, texto, resposta: estado.respondendo?.id });
   inMsg.value = '';
   ultimoDigitando = 0;
   ajustarAltura();
+  cancelarResposta();
 }
 
 // imagens: botão, colar e arrastar
@@ -650,7 +757,8 @@ async function enviarImagem(arquivo) {
   aviso('Enviando imagem…', 20000);
   try {
     const url = await subirImagem(arquivo);
-    enviar({ t: 'msg', canal: estado.canalAtual, texto: inMsg.value.trim(), imagem: url });
+    enviar({ t: 'msg', canal: estado.canalAtual, texto: inMsg.value.trim(), imagem: url, resposta: estado.respondendo?.id });
+    cancelarResposta();
     inMsg.value = '';
     ajustarAltura();
     $('#aviso').hidden = true;
@@ -660,20 +768,19 @@ async function enviarImagem(arquivo) {
 }
 
 // ------------------------------------------------------------------ dispositivos de áudio
-const SUPORTA_SAIDA = 'setSinkId' in HTMLMediaElement.prototype;
+// o áudio dos outros toca pelo WebAudio (permite volume acima de 100% e silenciar por pessoa)
+const SUPORTA_SAIDA = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 function contexto() {
   if (!voz.ctx) {
     voz.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    voz.mestre = voz.ctx.createGain();
+    voz.mestre.connect(voz.ctx.destination);
     if (cfg.saida && voz.ctx.setSinkId) voz.ctx.setSinkId(cfg.saida).catch(() => {});
   }
+  if (voz.ctx.state === 'suspended') voz.ctx.resume().catch(() => {});
   return voz.ctx;
 }
-function aplicarSaidaEm(el) {
-  if (!SUPORTA_SAIDA) return;
-  el.setSinkId(cfg.saida || '').catch(() => el.setSinkId('').catch(() => {}));
-}
 function aplicarSaida() {
-  document.querySelectorAll('#audios audio').forEach(aplicarSaidaEm);
   if (voz.ctx?.setSinkId) voz.ctx.setSinkId(cfg.saida || '').catch(() => voz.ctx.setSinkId('').catch(() => {}));
 }
 
@@ -698,46 +805,59 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   aplicarSaida();
 });
 
-// teste do microfone: medidor de nível
+// teste do microfone: medidor de nível com a marca do corte do filtro de ruído
 let testeMic = null;
+const pctDb = (db) => Math.max(0, Math.min(100, ((db + 80) / 80) * 100));
+function desenharMedidor(d) {
+  $('#medidor-nivel').style.width = pctDb(d.nivel) + '%';
+  $('#medidor-nivel').classList.toggle('aberto', !!d.aberto);
+  $('#medidor-limiar').hidden = !d.ativo;
+  $('#medidor-limiar').style.left = pctDb(d.limiar) + '%';
+  $('#txt-medidor').textContent = !d.ativo ? '' : d.aberto ? 'Passando (os outros ouvem)' : 'Cortado (os outros não ouvem)';
+}
 async function iniciarTesteMic() {
   pararTesteMic();
-  let stream;
-  try {
-    const ao = voz.canal && voz.mic?.getAudioTracks()[0];
-    if (ao) { const t = ao.clone(); t.enabled = true; stream = new MediaStream([t]); } else stream = await pegarMic();
-  } catch (e) { return aviso('Não consegui acessar o microfone (' + e.name + ').'); }
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const an = ctx.createAnalyser();
-  an.fftSize = 1024;
-  ctx.createMediaStreamSource(stream).connect(an);
-  const buf = new Float32Array(an.fftSize);
-  testeMic = { stream, ctx, raf: 0 };
-  const passo = () => {
-    if (!testeMic) return;
-    an.getFloatTimeDomainData(buf);
-    let s = 0;
-    for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
-    $('#medidor-nivel').style.width = Math.min(100, Math.sqrt(s / buf.length) * 600) + '%';
-    testeMic.raf = requestAnimationFrame(passo);
-  };
-  passo();
+  let stream = null;
+  let proprio = false;
+  if (voz.canal && voz.mic?.extra) stream = voz.mic;
+  else {
+    try { stream = await pegarMic(); proprio = true; } catch (e) { return aviso('Não consegui acessar o microfone (' + e.name + ').'); }
+  }
+  if (!stream.extra) { if (proprio) pararMic(stream); return aviso('Seu navegador não suporta o medidor.'); }
+  testeMic = { stream, proprio };
+  stream.extra.onNivel = desenharMedidor;
   $('#btn-testar-mic').textContent = 'Parar teste';
 }
 function pararTesteMic() {
   if (!testeMic) return;
-  cancelAnimationFrame(testeMic.raf);
-  testeMic.ctx.close().catch(() => {});
-  testeMic.stream.getTracks().forEach((t) => t.stop());
+  testeMic.stream.extra.onNivel = null;
+  if (testeMic.proprio) pararMic(testeMic.stream);
   testeMic = null;
   $('#medidor-nivel').style.width = '0';
+  $('#medidor-limiar').hidden = true;
+  $('#txt-medidor').textContent = '';
   $('#btn-testar-mic').textContent = 'Testar microfone';
+}
+function textoPortao() {
+  if (cfg.portaoAuto) return 'Automático';
+  if (!cfg.portao) return 'Desligado';
+  const nivel = cfg.portao < 35 ? 'Leve' : cfg.portao < 70 ? 'Médio' : 'Forte';
+  return `${nivel} (corta abaixo de ${Math.round(parametrosPortao().limiar)} dB)`;
+}
+function salvarPortao() {
+  localStorage.setItem('portao', String(cfg.portao));
+  localStorage.setItem('portaoAuto', cfg.portaoAuto ? '1' : '0');
+  localStorage.setItem('antiClique', cfg.antiClique ? '1' : '0');
+  $('#txt-portao').textContent = textoPortao();
+  $('#rng-portao').disabled = cfg.portaoAuto;
+  aplicarPortao(voz.mic);
+  if (testeMic) aplicarPortao(testeMic.stream);
 }
 
 // toca três notas no dispositivo de saída escolhido
 async function testarSom() {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const destino = ctx.createMediaStreamDestination();
+  if (cfg.saida && ctx.setSinkId) { try { await ctx.setSinkId(cfg.saida); } catch { /* usa o padrão */ } }
   [523, 659, 784].forEach((f, i) => {
     const o = ctx.createOscillator();
     const g = ctx.createGain();
@@ -746,15 +866,11 @@ async function testarSom() {
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
-    o.connect(g).connect(destino);
+    o.connect(g).connect(ctx.destination);
     o.start(t0);
     o.stop(t0 + 0.32);
   });
-  const el = new Audio();
-  el.srcObject = destino.stream;
-  aplicarSaidaEm(el);
-  try { await el.play(); } catch { /* ignora */ }
-  setTimeout(() => { el.pause(); ctx.close().catch(() => {}); }, 1200);
+  setTimeout(() => ctx.close().catch(() => {}), 1200);
 }
 
 // ------------------------------------------------------------------ sons
@@ -787,14 +903,64 @@ function restricoesMic() {
   };
 }
 
+// ---- filtro de ruído (AudioWorklet em /portao-ruido.js)
+let workletCarregado = null;
+function parametrosPortao() {
+  return {
+    ativo: cfg.portao > 0 || cfg.portaoAuto ? 1 : 0,
+    limiar: -75 + cfg.portao * 0.55,
+    auto: cfg.portaoAuto ? 1 : 0,
+    antiClique: cfg.antiClique ? 1 : 0,
+  };
+}
+function aplicarPortao(stream) {
+  const no = stream?.extra?.portao;
+  if (!no) return;
+  const p = parametrosPortao();
+  for (const [k, v] of Object.entries(p)) no.parameters.get(k).setValueAtTime(v, no.context.currentTime);
+}
+async function processarMic(bruto) {
+  const ctx = contexto();
+  try {
+    workletCarregado ||= ctx.audioWorklet.addModule('/portao-ruido.js');
+    await workletCarregado;
+  } catch (e) {
+    console.warn('Filtro de ruído indisponível:', e);
+    return bruto;
+  }
+  const src = ctx.createMediaStreamSource(bruto);
+  const passaAlta = ctx.createBiquadFilter();
+  passaAlta.type = 'highpass';
+  passaAlta.frequency.value = 85;
+  const portao = new AudioWorkletNode(ctx, 'portao-ruido', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+  const dest = ctx.createMediaStreamDestination();
+  src.connect(passaAlta).connect(portao).connect(dest);
+  const stream = dest.stream;
+  stream.extra = { bruto, src, portao, nivel: null, onNivel: null };
+  portao.port.onmessage = (e) => { stream.extra.nivel = e.data; stream.extra.onNivel?.(e.data); };
+  aplicarPortao(stream);
+  return stream;
+}
+function pararMic(stream) {
+  if (!stream) return;
+  stream.getTracks().forEach((t) => t.stop());
+  if (stream.extra) {
+    stream.extra.bruto.getTracks().forEach((t) => t.stop());
+    try { stream.extra.src.disconnect(); stream.extra.portao.disconnect(); } catch { /* ok */ }
+  }
+}
 async function pegarMic() {
+  return processarMic(await pegarMicBruto());
+}
+
+async function pegarMicBruto() {
   try {
     return await navigator.mediaDevices.getUserMedia({ audio: restricoesMic() });
   } catch (e) {
     if (cfg.mic && e.name === 'OverconstrainedError') {
       cfg.mic = '';
       localStorage.removeItem('mic');
-      return pegarMic();
+      return pegarMicBruto();
     }
     throw e;
   }
@@ -829,7 +995,7 @@ function sairVoz(trocando) {
   pararTela(false);
   for (const p of voz.pares.values()) fecharPar(p);
   voz.pares.clear();
-  voz.mic?.getTracks().forEach((t) => t.stop());
+  pararMic(voz.mic);
   voz.mic = null;
   for (const a of voz.analisadores.values()) a.src.disconnect();
   voz.analisadores.clear();
@@ -848,7 +1014,7 @@ function enviarEstadoVoz() {
 
 function aplicarMudo() {
   voz.mic?.getAudioTracks().forEach((t) => { t.enabled = !voz.mudo && !voz.surdo; });
-  for (const el of document.querySelectorAll('#audios audio')) el.muted = voz.surdo;
+  atualizarGanhos();
   atualizarBotoes();
 }
 
@@ -975,7 +1141,10 @@ async function processarSinal(par, { description, candidate }) {
 
 function fecharPar(par) {
   try { par.pc.close(); } catch { /* já fechado */ }
-  for (const { el } of par.audios.values()) el.remove();
+  for (const { el, src, ganho } of par.audios.values()) {
+    el.remove();
+    try { src?.disconnect(); ganho.disconnect(); } catch { /* ok */ }
+  }
   par.audios.clear();
   const a = voz.analisadores.get(par.id);
   if (a) { a.src.disconnect(); voz.analisadores.delete(par.id); }
@@ -983,32 +1152,53 @@ function fecharPar(par) {
 }
 
 function tocarAudio(par, stream, tipo) {
+  const ctx = contexto();
   let item = par.audios.get(stream.id);
   if (!item) {
+    // o elemento <audio> fica mudo: só existe pra o navegador entregar o áudio ao WebAudio
     const el = document.createElement('audio');
     el.autoplay = true;
-    aplicarSaidaEm(el);
+    el.muted = true;
     $('#audios').appendChild(el);
-    item = { el, tipo };
+    item = { el, tipo, src: null, ganho: ctx.createGain() };
+    item.ganho.connect(voz.mestre);
     par.audios.set(stream.id, item);
   }
   item.el.srcObject = stream;
-  item.el.muted = voz.surdo;
-  item.el.volume = volumeDe(participante(par.id)?.uid, tipo);
-  item.el.play().catch(() => aviso('Clique em qualquer lugar da página para liberar o áudio.'));
+  item.el.play().catch(() => {});
+  try {
+    item.src?.disconnect();
+    item.src = ctx.createMediaStreamSource(stream);
+    item.src.connect(item.ganho);
+  } catch (e) { console.warn('áudio', e); }
+  atualizarGanhos();
 }
 
 function volumeDe(uid, tipo) {
   const v = voz.volumes[`${uid}|${tipo}`];
   return typeof v === 'number' ? v : 1;
 }
-function definirVolume(cid, tipo, v) {
-  const uid = participante(cid)?.uid;
+function atualizarGanhos() {
+  if (voz.mestre) voz.mestre.gain.value = voz.surdo ? 0 : 1;
+  for (const par of voz.pares.values()) {
+    const uid = participante(par.id)?.uid;
+    const mutado = !!uid && voz.mutados.has(uid);
+    for (const item of par.audios.values()) item.ganho.gain.value = mutado ? 0 : volumeDe(uid, item.tipo);
+  }
+}
+function definirVolumeUid(uid, tipo, v) {
   if (!uid) return;
   voz.volumes[`${uid}|${tipo}`] = v;
   localStorage.setItem('volumes', JSON.stringify(voz.volumes));
-  const par = voz.pares.get(cid);
-  if (par) for (const item of par.audios.values()) if (item.tipo === tipo) item.el.volume = v;
+  atualizarGanhos();
+}
+function definirVolume(cid, tipo, v) { definirVolumeUid(participante(cid)?.uid, tipo, v); }
+function alternarMutado(uid) {
+  if (voz.mutados.has(uid)) voz.mutados.delete(uid); else voz.mutados.add(uid);
+  localStorage.setItem('mutados', JSON.stringify([...voz.mutados]));
+  atualizarGanhos();
+  renderCanais();
+  renderVistaVoz();
 }
 document.addEventListener('click', () => {
   for (const el of document.querySelectorAll('#audios audio')) if (el.paused) el.play().catch(() => {});
@@ -1023,10 +1213,7 @@ function reconciliarVoz() {
     if (!ids.has(id)) { fecharPar(par); voz.pares.delete(id); }
   }
   // volume pode ter chegado antes de sabermos de quem era o áudio
-  for (const par of voz.pares.values()) {
-    const uid = participante(par.id)?.uid;
-    for (const item of par.audios.values()) item.el.volume = volumeDe(uid, item.tipo);
-  }
+  atualizarGanhos();
   if (voz.anteriores.size) {
     for (const id of ids) if (!voz.anteriores.has(id) && id !== estado.cid) { som('outro_entrou'); break; }
     for (const id of voz.anteriores) if (!ids.has(id) && id !== estado.cid) { som('outro_saiu'); break; }
@@ -1143,7 +1330,7 @@ function criarTilePessoa({ u, ehEu }) {
   const el = document.createElement('div');
   el.className = 'tile tile-pessoa';
   el.innerHTML = `<div class="lugar-avatar"></div><div class="rotulo"><span></span></div>` +
-    (ehEu ? '' : `<div class="controles-tile"><label class="vol" title="Volume">${icone('alto')}<input type="range" min="0" max="100"></label></div>`);
+    (ehEu ? '' : `<div class="controles-tile"><label class="vol" title="Volume (até 200%)">${icone('alto')}<input type="range" min="0" max="200"></label></div>`);
   const r = el.querySelector('input[type=range]');
   if (r) r.addEventListener('input', () => definirVolume(u.id, 'mic', r.value / 100));
   return el;
@@ -1155,7 +1342,9 @@ function atualizarTilePessoa(el, { u, ehEu }) {
   const chaveAvatar = `${p.avatar}|${p.cor}|${p.nome}`;
   const lugar = el.querySelector('.lugar-avatar');
   if (lugar.dataset.v !== chaveAvatar) { lugar.dataset.v = chaveAvatar; lugar.innerHTML = htmlAvatar(p); }
-  el.querySelector('.rotulo').innerHTML = `${u.surdo ? icone('fone_off') : u.mudo ? icone('mic_off') : ''}<span>${esc(p.nome)}${ehEu ? ' (você)' : ''}</span>`;
+  el.dataset.uid = u.uid;
+  const mutadoLocal = !ehEu && voz.mutados.has(u.uid) ? icone('alto_off') : '';
+  el.querySelector('.rotulo').innerHTML = `${mutadoLocal}${u.surdo ? icone('fone_off') : u.mudo ? icone('mic_off') : ''}<span>${esc(p.nome)}${ehEu ? ' (você)' : ''}</span>`;
   const r = el.querySelector('input[type=range]');
   if (r && document.activeElement !== r) r.value = Math.round(volumeDe(u.uid, 'mic') * 100);
 }
@@ -1205,6 +1394,11 @@ async function abrirConfig(focoPerfil) {
   $('#cfg-usuario').textContent = '@' + p.usuario;
   renderRascunhoPerfil();
   $('#chk-ruido').checked = cfg.ruido;
+  $('#rng-portao').value = cfg.portao;
+  $('#chk-portao-auto').checked = cfg.portaoAuto;
+  $('#chk-anticlique').checked = cfg.antiClique;
+  $('#txt-portao').textContent = textoPortao();
+  $('#rng-portao').disabled = cfg.portaoAuto;
   $('#sel-qualidade').value = cfg.qualidade;
   $('#sel-modo').value = cfg.modo;
   $('#chk-notif').checked = window.Notification?.permission === 'granted' && localStorage.getItem('notificacoes') === '1';
@@ -1216,6 +1410,7 @@ async function abrirConfig(focoPerfil) {
   $('#senha-msg').textContent = '';
   await preencherDispositivos();
   dlg.showModal();
+  renderAdmin();
   if (focoPerfil === 'voz') $('#secao-voz').scrollIntoView({ block: 'start' });
   else if (focoPerfil) $('#cfg-nome').focus();
 }
@@ -1306,7 +1501,11 @@ $('#chk-notif').addEventListener('change', async (e) => {
   localStorage.setItem('notificacoes', e.target.checked ? '1' : '0');
 });
 $('#btn-config').addEventListener('click', () => abrirConfig(false));
-$('#btn-perfil').addEventListener('click', () => abrirConfig(true));
+$('#btn-perfil').addEventListener('click', (e) => {
+  const r = $('#btn-perfil').getBoundingClientRect();
+  menuStatus(r.left, r.top);
+  e.stopPropagation();
+});
 $('#btn-sair-conta').addEventListener('click', () => { dlg.close(); sairDaConta(); });
 
 $('#form-senha').addEventListener('submit', async (e) => {
@@ -1337,9 +1536,203 @@ async function trocarMic() {
     if (par.micSender) par.micSender.replaceTrack(trilha).catch(() => {});
     else if (par.tracksAdicionadas) par.micSender = par.pc.addTrack(trilha, novo);
   }
-  velho?.getTracks().forEach((t) => t.stop());
+  pararMic(velho);
   aviso('Microfone atualizado.');
 }
+
+// ------------------------------------------------------------------ menu de contexto
+function fecharMenu() { $('#menu-ctx').hidden = true; $('#menu-ctx').innerHTML = ''; }
+function abrirMenu(x, y, html, montar, ancorarAcima) {
+  const m = $('#menu-ctx');
+  m.innerHTML = html;
+  m.hidden = false;
+  montar?.(m);
+  const r = m.getBoundingClientRect();
+  let left = Math.min(x, innerWidth - r.width - 8);
+  let top = ancorarAcima ? y - r.height - 8 : Math.min(y, innerHeight - r.height - 8);
+  m.style.left = Math.max(8, left) + 'px';
+  m.style.top = Math.max(8, top) + 'px';
+}
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('#menu-ctx')) fecharMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fecharMenu(); });
+addEventListener('resize', fecharMenu);
+$('#mensagens').addEventListener('scroll', fecharMenu, { passive: true });
+
+// menu de uma pessoa: volume, silenciar só pra mim, banir
+function menuUsuario(uid, x, y) {
+  const p = perfil(uid);
+  const souEu = uid === estado.uid;
+  const st = statusDe(uid);
+  let h = `<div class="mc-cab">${htmlAvatar(p, 'pequeno')}<div><b>${esc(p.nome)}${p.admin ? ' 👑' : ''}</b><small>@${esc(p.usuario)}${st ? ' · ' + NOMES_STATUS[st] : ' · Offline'}</small>${p.statusTexto ? `<small>${esc(p.statusTexto)}</small>` : ''}</div></div>`;
+  if (!souEu) {
+    const vol = Math.round(volumeDe(uid, 'mic') * 100);
+    h += `<div class="sep"></div><div class="mc-vol">Volume do usuário<div><input type="range" min="0" max="200" value="${vol}" data-vol><b data-volt>${vol}%</b></div></div>`;
+    h += `<button type="button" class="item" data-a="mutar">${icone(voz.mutados.has(uid) ? 'alto' : 'alto_off')} ${voz.mutados.has(uid) ? 'Voltar a ouvir' : 'Silenciar'} <small>(só pra você)</small></button>`;
+    if (eu().admin && !p.admin) h += `<div class="sep"></div><button type="button" class="item perigo" data-a="banir">Banir do servidor</button>`;
+  } else {
+    h += `<div class="sep"></div><button type="button" class="item" data-a="perfil">Editar perfil</button>`;
+  }
+  abrirMenu(x, y, h, (menu) => {
+    const r = menu.querySelector('[data-vol]');
+    if (r) r.addEventListener('input', () => { definirVolumeUid(uid, 'mic', r.value / 100); menu.querySelector('[data-volt]').textContent = r.value + '%'; renderVistaVoz(); });
+    menu.addEventListener('click', (ev) => {
+      const acao = ev.target.closest('[data-a]')?.dataset.a;
+      if (!acao) return;
+      fecharMenu();
+      if (acao === 'mutar') alternarMutado(uid);
+      if (acao === 'perfil') abrirConfig(true);
+      if (acao === 'banir') banir(uid);
+    });
+  });
+}
+function banir(uid) {
+  const p = perfil(uid);
+  if (confirm(`Banir ${p.nome} (@${p.usuario})?\n\nEla(e) é desconectada(o) na hora e não consegue mais entrar com essa conta.`)) enviar({ t: 'banir', uid });
+}
+function menuNoElemento(e) {
+  const el = e.target.closest('[data-uid]');
+  if (!el || !el.dataset.uid || !estado.perfis[el.dataset.uid]) return;
+  if (e.target.closest('input, .controles-tile')) return;
+  e.preventDefault();
+  menuUsuario(el.dataset.uid, e.clientX, e.clientY);
+}
+$('#membros').addEventListener('click', menuNoElemento);
+$('#membros').addEventListener('contextmenu', menuNoElemento);
+$('#lista-voz').addEventListener('contextmenu', menuNoElemento);
+$('#pessoas').addEventListener('contextmenu', menuNoElemento);
+
+// ------------------------------------------------------------------ status
+function menuStatus(x, y) {
+  const atual = estado.meuStatus;
+  const op = (s, desc) => `<button type="button" class="item" data-st="${s}"><span class="bolinha ${s}"></span><span>${NOMES_STATUS[s]}${desc ? `<small>${desc}</small>` : ''}</span>${atual === s ? ' ✓' : ''}</button>`;
+  const h = op('online') + op('ausente') + op('ocupado', 'Sem sons nem notificações de mensagem') + op('invisivel', 'Você aparece offline, mas usa tudo normal') +
+    `<div class="sep"></div><input type="text" maxlength="60" placeholder="Status personalizado (ex: jogando CS)" value="${esc(eu().statusTexto || '')}" data-txt>` +
+    `<div class="sep"></div><button type="button" class="item" data-a="perfil">Editar perfil e configurações</button>`;
+  abrirMenu(x, y, h, (menu) => {
+    menu.addEventListener('click', (ev) => {
+      const st = ev.target.closest('[data-st]')?.dataset.st;
+      if (st) { enviar({ t: 'status', status: st }); estado.meuStatus = st; renderUsuario(); renderMembros(); fecharMenu(); }
+      if (ev.target.closest('[data-a="perfil"]')) { fecharMenu(); abrirConfig(true); }
+    });
+    const txt = menu.querySelector('[data-txt]');
+    txt.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { enviar({ t: 'status', texto: txt.value }); fecharMenu(); aviso('Status atualizado.'); }
+    });
+  }, true);
+}
+
+// fica "ausente" sozinho depois de 10 minutos sem mexer (menos durante call)
+let ultimaAtividade = Date.now();
+let ausenteAuto = false;
+function atualizarAusencia() {
+  const aus = !voz.canal && Date.now() - ultimaAtividade > 10 * 60e3;
+  if (aus !== ausenteAuto) { ausenteAuto = aus; enviar({ t: 'ausencia', ausente: aus }); }
+}
+for (const ev of ['mousemove', 'keydown', 'mousedown', 'touchstart', 'wheel']) {
+  addEventListener(ev, () => { ultimaAtividade = Date.now(); if (ausenteAuto) atualizarAusencia(); }, { passive: true });
+}
+setInterval(atualizarAusencia, 30e3);
+
+// ------------------------------------------------------------------ visor de imagem (zoom e arrastar)
+const visor = { escala: 1, x: 0, y: 0, arrastando: null };
+function aplicarVisor() {
+  $('#visor-img').style.transform = `translate(calc(-50% + ${visor.x}px), calc(-50% + ${visor.y}px)) scale(${visor.escala})`;
+  $('#visor-zoom').textContent = Math.round(visor.escala * 100) + '%';
+}
+function abrirVisor(url) {
+  Object.assign(visor, { escala: 1, x: 0, y: 0 });
+  $('#visor-img').src = url;
+  $('#visor-abrir').href = url;
+  $('#visor').hidden = false;
+  aplicarVisor();
+}
+function fecharVisor() { $('#visor').hidden = true; $('#visor-img').removeAttribute('src'); }
+function zoomVisor(fator, cx, cy) {
+  const nova = Math.max(0.2, Math.min(8, visor.escala * fator));
+  if (cx !== undefined) {
+    // mantém o ponto embaixo do mouse no lugar
+    const ox = cx - innerWidth / 2 - visor.x;
+    const oy = cy - innerHeight / 2 - visor.y;
+    visor.x -= ox * (nova / visor.escala - 1);
+    visor.y -= oy * (nova / visor.escala - 1);
+  }
+  visor.escala = nova;
+  if (nova <= 1) { visor.x = 0; visor.y = 0; }
+  aplicarVisor();
+}
+$('#visor').addEventListener('wheel', (e) => { e.preventDefault(); zoomVisor(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); }, { passive: false });
+$('#visor').addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.visor-barra')) return;
+  visor.arrastando = { x: e.clientX, y: e.clientY, ox: visor.x, oy: visor.y, mexeu: false };
+  $('#visor').classList.add('arrastando');
+  $('#visor').setPointerCapture(e.pointerId);
+});
+$('#visor').addEventListener('pointermove', (e) => {
+  const d = visor.arrastando;
+  if (!d) return;
+  if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 4) d.mexeu = true;
+  visor.x = d.ox + e.clientX - d.x;
+  visor.y = d.oy + e.clientY - d.y;
+  aplicarVisor();
+});
+$('#visor').addEventListener('pointerup', (e) => {
+  const d = visor.arrastando;
+  visor.arrastando = null;
+  $('#visor').classList.remove('arrastando');
+  // clique no fundo (sem arrastar) fecha
+  if (d && !d.mexeu && e.target === $('#visor')) fecharVisor();
+});
+$('#visor-img').addEventListener('dblclick', (e) => { if (visor.escala > 1) { Object.assign(visor, { escala: 1, x: 0, y: 0 }); aplicarVisor(); } else zoomVisor(2.5, e.clientX, e.clientY); });
+$('#visor-mais').addEventListener('click', () => zoomVisor(1.25));
+$('#visor-menos').addEventListener('click', () => zoomVisor(1 / 1.25));
+$('#visor-fechar').addEventListener('click', fecharVisor);
+document.addEventListener('keydown', (e) => {
+  if ($('#visor').hidden) return;
+  if (e.key === 'Escape') fecharVisor();
+  if (e.key === '+' || e.key === '=') zoomVisor(1.25);
+  if (e.key === '-') zoomVisor(1 / 1.25);
+});
+
+// ------------------------------------------------------------------ administração
+function renderAdmin() {
+  const ehAdmin = !!eu().admin;
+  $('#secao-admin').hidden = !ehAdmin;
+  if (!ehAdmin || !$('#dlg-config').open) return;
+  $('#adm-codigo').textContent = estado.convite || '(sem código: cadastro aberto)';
+  const todos = Object.values(estado.perfis).sort((a, b) => (a.banida - b.banida) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  $('#adm-membros').innerHTML = todos.map((p) => {
+    const souEu = p.id === estado.uid;
+    const botoes = souEu ? '' :
+      (p.banida ? `<button type="button" class="btn pequeno" data-adm="desbanir" data-uid="${p.id}">Desbanir</button>` :
+        `<button type="button" class="btn pequeno link" data-adm="admin" data-uid="${p.id}">${p.admin ? 'Tirar admin' : 'Tornar admin'}</button>` +
+        (p.admin ? '' : `<button type="button" class="btn pequeno perigo" data-adm="banir" data-uid="${p.id}">Banir</button>`));
+    return `<div class="adm-linha${p.banida ? ' banida' : ''}">${htmlAvatar(p, 'mini')}<span class="nome">${esc(p.nome)}<small>@${esc(p.usuario)}${souEu ? ' (você)' : ''}</small></span>
+      ${p.admin ? '<span class="selo">ADMIN</span>' : ''}${p.banida ? '<span class="selo ban">BANIDO</span>' : ''}${botoes}</div>`;
+  }).join('');
+}
+$('#adm-membros').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-adm]');
+  if (!b) return;
+  const uid = b.dataset.uid;
+  const p = perfil(uid);
+  if (b.dataset.adm === 'banir') banir(uid);
+  if (b.dataset.adm === 'desbanir') enviar({ t: 'desbanir', uid });
+  if (b.dataset.adm === 'admin') {
+    if (p.admin || confirm(`Tornar ${p.nome} administrador(a)? Ela(e) vai poder banir pessoas e apagar qualquer mensagem.`)) enviar({ t: 'admin', uid, admin: !p.admin });
+  }
+});
+$('#adm-copiar').addEventListener('click', () => {
+  const link = `${location.origin}/?convite=${estado.convite}`;
+  navigator.clipboard?.writeText(link).then(() => aviso('Link de convite copiado: ' + link), () => prompt('Copie o link:', link));
+});
+$('#adm-novo').addEventListener('click', () => {
+  if (confirm('Gerar um código de convite novo? O código atual para de funcionar pra quem ainda não criou conta.')) enviar({ t: 'novo-convite' });
+});
+
+// ------------------------------------------------------------------ controles do filtro de ruído
+$('#rng-portao').addEventListener('input', (e) => { cfg.portao = Number(e.target.value); salvarPortao(); });
+$('#chk-portao-auto').addEventListener('change', (e) => { cfg.portaoAuto = e.target.checked; salvarPortao(); });
+$('#chk-anticlique').addEventListener('change', (e) => { cfg.antiClique = e.target.checked; salvarPortao(); });
 
 // atalhos: Ctrl+Shift+M muta, Ctrl+Shift+D ensurdece
 document.addEventListener('keydown', (e) => {

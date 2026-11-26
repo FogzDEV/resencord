@@ -4,7 +4,11 @@ Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento 
 
 - **Contas:** cada pessoa cria a sua com usuário e senha. Só entra quem tem o código de convite.
 - **Perfil:** foto, nome de exibição e cor. Dá pra trocar a senha e sair da conta.
-- **Chat:** histórico salvo e imagens (botão `+`, Ctrl+V ou arrastar). Dá pra apagar as próprias mensagens. Tem `**negrito**`, `*itálico*`, `` `código` `` e links.
+- **Chat:** histórico salvo e imagens (botão `+`, Ctrl+V ou arrastar). Clicar numa imagem abre um visor dentro do app, com zoom pela roda do mouse e dá pra arrastar. Dá pra **responder** mensagens (passe o mouse ou clique com o botão direito) e apagar as próprias. Tem `**negrito**`, `*itálico*`, `` `código` `` e links.
+- **Status:** online, ausente, não perturbe e invisível, mais uma frase personalizada. Clique no seu nome, no canto de baixo. O app marca ausente sozinho depois de 10 minutos parado (menos durante call). No "não perturbe" ficam sem som e sem notificação as mensagens novas.
+- **Volume por pessoa:** botão direito em alguém mostra o volume dessa pessoa (0 a 200%) e a opção **Silenciar (só pra você)**.
+- **Supressão de ruído ajustável:** nas configurações, "Cortar sons entre as falas" vai de 0 a 100 e tem modo automático. A opção "Ignorar cliques de teclado e mouse" barra o som do teclado entre as falas; enquanto a pessoa fala e digita ao mesmo tempo, um pouco do clique ainda passa. Use "Testar microfone" pra ajustar: a barra fica verde quando o som passa.
+- **Administração:** a primeira conta criada vira administradora. Quem é admin pode banir e desbanir pessoas, dar ou tirar o cargo de admin, apagar qualquer mensagem e gerar outro código de convite, tudo em Configurações → Administração (ou no botão direito numa pessoa).
 - **Voz:** mudo, ensurdecer, volume de cada pessoa e destaque em quem está falando.
 - **Dispositivos de áudio:** dá pra escolher o microfone e a saída (fone ou caixa de som) e trocar no meio da call. Tem medidor pra testar o microfone e botão pra testar o som. Atalho: botão direito no ícone do microfone ou do fone.
 - **Tela:** até 1080p/60fps, com áudio, e tela cheia.
@@ -94,6 +98,8 @@ sudo journalctl -u resencord -f           # log do app ao vivo
 sudo journalctl -u caddy -n 50            # log do https (se o site não abrir)
 sudo resencord-admin --listar-contas
 sudo resencord-admin --resetar-senha USUARIO NOVA_SENHA
+sudo resencord-admin --tornar-admin USUARIO     # dar cargo de admin pela VM
+sudo resencord-admin --desbanir USUARIO
 sudo resencord-admin --apagar-conta USUARIO
 sudo nano /etc/resencord.env              # nome, canais, código de convite
 sudo systemctl restart resencord          # depois de mudar o .env

@@ -21,6 +21,7 @@
  * Comandos de administração (rode com o servidor PARADO):
  *   node server.js --listar-contas
  *   node server.js --resetar-senha <usuario> <nova-senha>
+ *   node server.js --tornar-admin <usuario> | --remover-admin <usuario> | --desbanir <usuario>
  *   node server.js --apagar-conta <usuario>
  */
 
@@ -103,10 +104,24 @@ function arquivoJSON(nome, padrao) {
 const arqMensagens = arquivoJSON('mensagens.json', {});
 const arqContas = arquivoJSON('contas.json', { contas: {} });
 const arqSessoes = arquivoJSON('sessoes.json', {});
+const arqConfig = arquivoJSON('config.json', {});
 const mensagens = arqMensagens.dados;
 const contas = arqContas.dados.contas;
 const sessoes = arqSessoes.dados;
 for (const c of canais.texto) if (!Array.isArray(mensagens[c.id])) mensagens[c.id] = [];
+const convite = () => (typeof arqConfig.dados.convite === 'string' ? arqConfig.dados.convite : CODIGO_CONVITE);
+
+// sem nenhum administrador (servidor novo ou atualizado): a conta mais antiga vira administradora
+function garantirAdmin() {
+  const ativas = Object.values(contas).filter((c) => !c.banida);
+  if (ativas.length && !ativas.some((c) => c.admin)) {
+    const maisAntiga = ativas.sort((a, b) => a.criado - b.criado)[0];
+    maisAntiga.admin = true;
+    arqContas.salvar();
+    console.log(`Administrador(a): ${maisAntiga.usuario}`);
+  }
+}
+garantirAdmin();
 
 // ---------------------------------------------------------------- contas e sessões
 const hashSenha = (senha, sal) => new Promise((ok, erro) =>
@@ -122,7 +137,11 @@ async function definirSenha(conta, senha) {
   conta.hash = await hashSenha(senha, conta.sal);
 }
 const contaPorUsuario = (u) => Object.values(contas).find((c) => c.usuario === u);
-const perfilPublico = (c) => ({ id: c.id, usuario: c.usuario, nome: c.nome, cor: c.cor, avatar: c.avatar || null });
+const STATUS = ['online', 'ausente', 'ocupado', 'invisivel'];
+const perfilPublico = (c) => ({
+  id: c.id, usuario: c.usuario, nome: c.nome, cor: c.cor, avatar: c.avatar || null,
+  admin: !!c.admin, banida: !!c.banida, statusTexto: c.statusTexto || '',
+});
 const todosPerfis = () => Object.values(contas).map(perfilPublico);
 const chaveSessao = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
@@ -137,7 +156,7 @@ function contaDaSessao(token) {
   const s = sessoes[chaveSessao(token)];
   if (!s) return null;
   const conta = contas[s.uid];
-  if (!conta || Date.now() - s.usado > SESSAO_DIAS * 864e5) {
+  if (!conta || conta.banida || Date.now() - s.usado > SESSAO_DIAS * 864e5) {
     delete sessoes[chaveSessao(token)];
     arqSessoes.salvar();
     return null;
@@ -184,7 +203,7 @@ if (args.length) {
     if (cmd === '--listar-contas') {
       const cs = Object.values(contas);
       if (!cs.length) console.log('Nenhuma conta ainda.');
-      for (const c of cs) console.log(`${c.usuario.padEnd(22)} ${c.nome.padEnd(32)} criada em ${new Date(c.criado).toLocaleString('pt-BR')}`);
+      for (const c of cs) console.log(`${c.usuario.padEnd(22)} ${c.nome.padEnd(32)} criada em ${new Date(c.criado).toLocaleString('pt-BR')}${c.admin ? '  [ADMIN]' : ''}${c.banida ? '  [BANIDO]' : ''}`);
     } else if (cmd === '--resetar-senha' && usuario && nova) {
       const c = contaPorUsuario(usuario.toLowerCase());
       if (!c) { console.error('Conta não encontrada.'); process.exit(1); }
@@ -194,6 +213,18 @@ if (args.length) {
       arqContas.salvarAgora();
       arqSessoes.salvarAgora();
       console.log(`Senha de "${c.usuario}" trocada.`);
+    } else if ((cmd === '--tornar-admin' || cmd === '--remover-admin') && usuario) {
+      const c = contaPorUsuario(usuario.toLowerCase());
+      if (!c) { console.error('Conta não encontrada.'); process.exit(1); }
+      c.admin = cmd === '--tornar-admin';
+      arqContas.salvarAgora();
+      console.log(`"${c.usuario}" ${c.admin ? 'agora é administrador(a)' : 'não é mais administrador(a)'}.`);
+    } else if (cmd === '--desbanir' && usuario) {
+      const c = contaPorUsuario(usuario.toLowerCase());
+      if (!c) { console.error('Conta não encontrada.'); process.exit(1); }
+      c.banida = false;
+      arqContas.salvarAgora();
+      console.log(`"${c.usuario}" foi desbanido(a).`);
     } else if (cmd === '--apagar-conta' && usuario) {
       const c = contaPorUsuario(usuario.toLowerCase());
       if (!c) { console.error('Conta não encontrada.'); process.exit(1); }
@@ -203,7 +234,7 @@ if (args.length) {
       arqSessoes.salvarAgora();
       console.log(`Conta "${c.usuario}" apagada (as mensagens antigas continuam no histórico).`);
     } else {
-      console.log('Uso:\n  node server.js --listar-contas\n  node server.js --resetar-senha <usuario> <nova-senha>\n  node server.js --apagar-conta <usuario>');
+      console.log('Uso:\n  node server.js --listar-contas\n  node server.js --resetar-senha <usuario> <nova-senha>\n  node server.js --tornar-admin <usuario>\n  node server.js --remover-admin <usuario>\n  node server.js --desbanir <usuario>\n  node server.js --apagar-conta <usuario>');
       process.exit(1);
     }
     process.exit(0);
@@ -215,7 +246,33 @@ if (args.length) {
 /** conexões autenticadas: cid -> { cid, uid, conn, voz, mudo, surdo, tela } */
 const conectados = new Map();
 
-const online = () => [...new Set([...conectados.values()].map((c) => c.uid))];
+// presença: quem aparece online e com qual status (invisível não aparece)
+function online() {
+  const porConta = new Map();
+  for (const c of conectados.values()) {
+    const p = porConta.get(c.uid) || { todasAusentes: true };
+    if (!c.ausente) p.todasAusentes = false;
+    porConta.set(c.uid, p);
+  }
+  const lista = [];
+  for (const [uid, p] of porConta) {
+    const conta = contas[uid];
+    if (!conta) continue;
+    const escolhido = conta.status || 'online';
+    if (escolhido === 'invisivel') continue;
+    lista.push({ uid, status: escolhido === 'online' && p.todasAusentes ? 'ausente' : escolhido });
+  }
+  return lista;
+}
+const avisarPresenca = () => transmitir({ t: 'online', online: online() });
+function derrubarConta(uid, msg) {
+  for (const c of conectados.values()) {
+    if (c.uid === uid) {
+      c.conn.send(JSON.stringify({ t: 'erro', codigo: 'sessao', msg }));
+      c.conn.close();
+    }
+  }
+}
 function estadoVoz() {
   const voz = {};
   for (const c of canais.voz) voz[c.id] = [];
@@ -331,7 +388,7 @@ function novaConexao(conn) {
     conexoes.delete(conn);
     if (!eu) return;
     conectados.delete(eu.cid);
-    transmitir({ t: 'online', online: online() });
+    avisarPresenca();
     if (eu.voz) transmitir({ t: 'voz', voz: estadoVoz() });
   };
 
@@ -343,13 +400,14 @@ function novaConexao(conn) {
         conn.send(JSON.stringify({ t: 'erro', codigo: 'sessao', msg: 'Sua sessão expirou. Entre de novo.' }));
         return setTimeout(() => conn.close(), 100);
       }
-      eu = { cid: crypto.randomBytes(8).toString('hex'), uid: conta.id, token: m.token, conn, voz: null, mudo: false, surdo: false, tela: false };
+      eu = { cid: crypto.randomBytes(8).toString('hex'), uid: conta.id, token: m.token, conn, voz: null, mudo: false, surdo: false, tela: false, ausente: false };
       conectados.set(eu.cid, eu);
       const historico = {};
       for (const c of canais.texto) historico[c.id] = mensagens[c.id].slice(-HISTORICO_ENVIO);
       conn.send(JSON.stringify({
         t: 'bemvindo', versao: VERSAO, id: eu.cid, uid: conta.id, servidor: NOME_SERVIDOR, canais, historico,
         perfis: todosPerfis(), online: online(), voz: estadoVoz(), ice,
+        meuStatus: conta.status || 'online', convite: conta.admin ? convite() : undefined,
       }));
       transmitir({ t: 'online', online: online() }, eu.cid);
       return;
@@ -357,7 +415,7 @@ function novaConexao(conn) {
 
     // sessão revogada (logout em outro lugar, senha resetada)
     const conta = contas[eu.uid];
-    if (!conta || !sessoes[chaveSessao(eu.token)]) {
+    if (!conta || conta.banida || !sessoes[chaveSessao(eu.token)]) {
       conn.send(JSON.stringify({ t: 'erro', codigo: 'sessao', msg: 'Sua sessão terminou. Entre de novo.' }));
       return conn.close();
     }
@@ -369,6 +427,10 @@ function novaConexao(conn) {
         const imagem = typeof m.imagem === 'string' && RE_UPLOAD.test(m.imagem) ? m.imagem : null;
         if (!canal || (!texto && !imagem)) return;
         const msg = { id: crypto.randomBytes(6).toString('hex'), canal: canal.id, uid: conta.id, autor: conta.nome, cor: conta.cor, texto, imagem, ts: Date.now() };
+        if (typeof m.resposta === 'string') {
+          const orig = mensagens[canal.id].find((x) => x.id === m.resposta);
+          if (orig) msg.resposta = { id: orig.id, uid: orig.uid, autor: orig.autor, texto: (orig.texto || '').slice(0, 140), imagem: !!orig.imagem };
+        }
         const arr = mensagens[canal.id];
         arr.push(msg);
         if (arr.length > HISTORICO_MAX) arr.splice(0, arr.length - HISTORICO_MAX);
@@ -379,7 +441,7 @@ function novaConexao(conn) {
       case 'apagar': {
         const arr = mensagens[m.canal];
         const i = arr ? arr.findIndex((x) => x.id === m.id) : -1;
-        if (i < 0 || arr[i].uid !== conta.id) return;
+        if (i < 0 || (arr[i].uid !== conta.id && !conta.admin)) return;
         arr.splice(i, 1);
         arqMensagens.salvar();
         transmitir({ t: 'apagada', canal: m.canal, id: m.id });
@@ -396,6 +458,52 @@ function novaConexao(conn) {
         else if (typeof m.avatar === 'string' && RE_UPLOAD.test(m.avatar)) conta.avatar = m.avatar;
         arqContas.salvar();
         transmitir({ t: 'perfil', perfil: perfilPublico(conta) });
+        break;
+      }
+      case 'status': {
+        if (STATUS.includes(m.status)) conta.status = m.status;
+        if (typeof m.texto === 'string') conta.statusTexto = str(m.texto, 60).trim();
+        arqContas.salvar();
+        transmitir({ t: 'perfil', perfil: perfilPublico(conta) });
+        avisarPresenca();
+        conn.send(JSON.stringify({ t: 'meu-status', status: conta.status || 'online' }));
+        break;
+      }
+      case 'ausencia':
+        if (eu.ausente !== !!m.ausente) { eu.ausente = !!m.ausente; avisarPresenca(); }
+        break;
+      // ---- administração
+      case 'banir':
+      case 'desbanir':
+      case 'admin': {
+        if (!conta.admin) return;
+        const alvo = contas[m.uid];
+        if (!alvo || alvo.id === conta.id) return;
+        if (m.t === 'banir') {
+          if (alvo.admin) return conn.send(JSON.stringify({ t: 'aviso', msg: 'Tire o cargo de administrador antes de banir.' }));
+          alvo.banida = true;
+          for (const [k, sess] of Object.entries(sessoes)) if (sess.uid === alvo.id) delete sessoes[k];
+          arqSessoes.salvar();
+          derrubarConta(alvo.id, 'Você foi banido(a) deste servidor.');
+          console.log(`${conta.usuario} baniu ${alvo.usuario}`);
+        } else if (m.t === 'desbanir') {
+          alvo.banida = false;
+        } else {
+          alvo.admin = !!m.admin;
+          if (alvo.admin) {
+            for (const c of conectados.values()) if (c.uid === alvo.id) c.conn.send(JSON.stringify({ t: 'convite', codigo: convite() }));
+          }
+        }
+        arqContas.salvar();
+        transmitir({ t: 'perfil', perfil: perfilPublico(alvo) });
+        avisarPresenca();
+        break;
+      }
+      case 'novo-convite': {
+        if (!conta.admin) return;
+        arqConfig.dados.convite = crypto.randomBytes(5).toString('hex');
+        arqConfig.salvar();
+        for (const c of conectados.values()) if (contas[c.uid]?.admin) c.conn.send(JSON.stringify({ t: 'convite', codigo: convite() }));
         break;
       }
       case 'voz-entrar': {
@@ -490,7 +598,7 @@ async function api(req, res, p) {
     const usuario = str(corpo.usuario, 40).trim().toLowerCase();
     const senha = str(corpo.senha, 200);
     const nome = str(corpo.nome, 32).trim() || usuario;
-    if (CODIGO_CONVITE && !iguaisSeguro(str(corpo.convite, 200).trim(), CODIGO_CONVITE)) {
+    if (convite() && !iguaisSeguro(str(corpo.convite, 200).trim(), convite())) {
       registrarFalha(req);
       return json(res, 403, { erro: 'Código de convite incorreto.', campo: 'convite' });
     }
@@ -500,9 +608,10 @@ async function api(req, res, p) {
     const conta = { id: crypto.randomBytes(8).toString('hex'), usuario, nome, cor: CORES[Object.keys(contas).length % CORES.length], avatar: null, criado: Date.now() };
     await definirSenha(conta, senha);
     contas[conta.id] = conta;
+    garantirAdmin();
     arqContas.salvar();
     transmitir({ t: 'perfil', perfil: perfilPublico(conta) });
-    console.log(`Nova conta: ${usuario}`);
+    console.log(`Nova conta: ${usuario}${conta.admin ? ' (administrador(a))' : ''}`);
     return json(res, 200, { token: criarSessao(conta) });
   }
 
@@ -511,6 +620,7 @@ async function api(req, res, p) {
     const conta = contaPorUsuario(str(corpo.usuario, 40).trim().toLowerCase());
     const ok = conta ? await conferirSenha(conta, str(corpo.senha, 200)) : (await hashSenha('x', 'y'), false);
     if (!ok) { registrarFalha(req); return json(res, 401, { erro: 'Usuário ou senha incorretos.' }); }
+    if (conta.banida) return json(res, 403, { erro: 'Você foi banido(a) deste servidor.' });
     return json(res, 200, { token: criarSessao(conta) });
   }
 
@@ -569,7 +679,7 @@ const server = http.createServer((req, res) => {
   let p;
   try { p = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
 
-  if (req.method === 'GET' && p === '/config') return json(res, 200, { servidor: NOME_SERVIDOR, precisaConvite: !!CODIGO_CONVITE, versao: VERSAO, linkApp: LINK_APP });
+  if (req.method === 'GET' && p === '/config') return json(res, 200, { servidor: NOME_SERVIDOR, precisaConvite: !!convite(), versao: VERSAO, linkApp: LINK_APP });
   // usado pelo atualizador automático (só responde pra própria máquina, nunca pela internet)
   if (req.method === 'GET' && p === '/status') {
     const local = /^(::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];
@@ -599,14 +709,14 @@ server.on('upgrade', (req, socket) => {
 
 server.listen(PORT, process.env.HOST || undefined, () => {
   console.log(`\n  ${NOME_SERVIDOR} rodando em http://localhost:${PORT}`);
-  console.log(CODIGO_CONVITE ? `  Código de convite: ${CODIGO_CONVITE}` : '  Cadastro aberto (defina CODIGO_CONVITE=... para exigir convite)');
+  console.log(convite() ? `  Código de convite: ${convite()}` : '  Cadastro aberto (defina CODIGO_CONVITE=... para exigir convite)');
   console.log(process.env.TURN_URL ? '  TURN configurado' : '  Sem TURN (só STUN) — veja o README se alguém não conseguir ouvir');
   console.log(`  Contas cadastradas: ${Object.keys(contas).length}`);
   console.log(`  Versão: ${VERSAO}\n`);
 });
 
 function salvarESair() {
-  for (const a of [arqMensagens, arqContas, arqSessoes]) if (a.pendente()) a.salvarAgora();
+  for (const a of [arqMensagens, arqContas, arqSessoes, arqConfig]) if (a.pendente()) a.salvarAgora();
   process.exit(0);
 }
 process.on('SIGINT', salvarESair);

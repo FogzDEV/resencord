@@ -105,6 +105,10 @@
       <section id="vista-chat" class="vista-chat">
         <div id="mensagens" class="mensagens"></div>
         <div class="rodape-chat">
+          <div id="barra-resposta" class="barra-resposta" hidden>
+            <span>Respondendo a <b id="resp-nome"></b></span>
+            <button type="button" class="icone" id="resp-cancelar" title="Cancelar resposta">✕</button>
+          </div>
           <form id="form-msg" class="compositor">
             <button type="button" id="btn-anexo" class="icone anexo" title="Enviar imagem" data-icone="mais"></button>
             <input type="file" id="in-arquivo" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
@@ -135,6 +139,18 @@
   </div>
 
   <div id="audios" hidden></div>
+  <div id="menu-ctx" class="menu-ctx" hidden></div>
+
+  <div id="visor" class="visor" hidden>
+    <img id="visor-img" alt="">
+    <div class="visor-barra">
+      <button type="button" class="icone" id="visor-menos" title="Diminuir zoom">−</button>
+      <span id="visor-zoom">100%</span>
+      <button type="button" class="icone" id="visor-mais" title="Aumentar zoom">+</button>
+      <a id="visor-abrir" href="#" target="_blank" rel="noopener" class="btn pequeno link">Abrir original</a>
+      <button type="button" class="icone" id="visor-fechar" title="Fechar (Esc)">✕</button>
+    </div>
+  </div>
   <div id="aviso" class="aviso" hidden></div>
 
   <dialog id="dlg-config" class="dialogo">
@@ -172,10 +188,19 @@
         <button type="button" class="btn link pequeno nomes-disp" id="btn-nomes-disp" hidden>Os nomes não aparecem? Clique aqui pra permitir</button>
         <div class="teste-audio">
           <button type="button" class="btn pequeno" id="btn-testar-mic">Testar microfone</button>
-          <div class="medidor" title="Nível do microfone"><div id="medidor-nivel"></div></div>
+          <div class="medidor" title="Nível do microfone"><div id="medidor-nivel"></div><div id="medidor-limiar" class="marca-limiar" hidden></div></div>
           <button type="button" class="btn pequeno" id="btn-testar-som">Testar som</button>
         </div>
-        <label class="check"><input type="checkbox" id="chk-ruido" checked> Supressão de ruído e eco</label>
+        <div class="txt-medidor" id="txt-medidor"></div>
+        <label class="check"><input type="checkbox" id="chk-ruido" checked> Supressão de ruído do navegador (ventilador, chiado, eco)</label>
+        <label>Cortar sons entre as falas: <span class="txt-portao" id="txt-portao"></span>
+          <input type="range" id="rng-portao" min="0" max="100" step="1">
+        </label>
+        <div class="opcoes-ruido">
+          <label class="check"><input type="checkbox" id="chk-portao-auto"> Automático</label>
+          <label class="check"><input type="checkbox" id="chk-anticlique" checked> Ignorar cliques de teclado e mouse</label>
+        </div>
+        <small class="dica">Dica: clique em "Testar microfone" e digite no teclado sem falar. Aumente o corte até a barra parar de ficar verde com o teclado, mas ainda ficar verde quando você fala.</small>
         <label class="check" id="lbl-notif"><input type="checkbox" id="chk-notif"> Avisar mensagens novas quando a aba estiver em segundo plano</label>
         <div class="dois">
           <label>Qualidade da tela
@@ -192,6 +217,17 @@
             </select>
           </label>
         </div>
+      </section>
+
+      <section class="dlg-secao" id="secao-admin" hidden>
+        <h3>Administração</h3>
+        <div class="adm-convite">
+          <span>Código de convite: <code id="adm-codigo">—</code></span>
+          <button type="button" class="btn pequeno" id="adm-copiar">Copiar link de convite</button>
+          <button type="button" class="btn pequeno link" id="adm-novo">Gerar outro código</button>
+        </div>
+        <small>Gerar outro código invalida o anterior. Quem já tem conta continua entrando normalmente.</small>
+        <div id="adm-membros" class="adm-membros"></div>
       </section>
 
       <section class="dlg-secao">
