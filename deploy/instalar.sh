@@ -227,7 +227,7 @@ EOF
 # comandos de administração (resetar senha etc.)
 cat > /usr/local/bin/resencord-admin <<EOF
 #!/usr/bin/env bash
-# Uso: sudo resencord-admin --listar-contas | --resetar-senha USUARIO NOVA_SENHA | --apagar-conta USUARIO
+# Uso: sudo resencord-admin --listar-contas | --resetar-senha USUARIO NOVA_SENHA | --backup | --restaurar ARQUIVO
 set -e
 [ "\$(id -u)" = 0 ] || { echo "Rode com sudo."; exit 1; }
 systemctl stop resencord

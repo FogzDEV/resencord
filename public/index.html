@@ -71,6 +71,8 @@
         <ul id="lista-texto" class="lista-canais"></ul>
         <div class="secao">Canais de voz</div>
         <ul id="lista-voz" class="lista-canais"></ul>
+        <div class="secao" id="secao-dm" hidden>Mensagens diretas</div>
+        <ul id="lista-dm" class="lista-canais"></ul>
       </nav>
 
       <div id="painel-voz" class="painel-voz" hidden>
@@ -100,37 +102,66 @@
         <span id="titulo-icone" class="titulo-icone">#</span>
         <span id="titulo-canal" class="titulo-canal"></span>
         <span id="conexao" class="conexao" hidden>Reconectando…</span>
+        <div class="topo-acoes">
+          <button id="btn-fixadas" class="icone" type="button" title="Mensagens fixadas" data-icone="fixar"></button>
+          <form id="form-busca" class="busca" role="search">
+            <input id="in-busca" type="search" placeholder="Buscar" autocomplete="off" spellcheck="false" aria-label="Buscar mensagens">
+            <span class="lupa" data-icone="buscar"></span>
+          </form>
+        </div>
       </header>
 
       <section id="vista-chat" class="vista-chat">
         <div id="mensagens" class="mensagens"></div>
         <div class="rodape-chat">
+          <div id="sugestoes" class="sugestoes" hidden></div>
+          <div id="progresso-envio" class="progresso-envio" hidden><span id="envio-nome"></span><div class="barra"><div id="envio-barra"></div></div></div>
           <div id="barra-resposta" class="barra-resposta" hidden>
             <span>Respondendo a <b id="resp-nome"></b></span>
             <button type="button" class="icone" id="resp-cancelar" title="Cancelar resposta">✕</button>
           </div>
+          <div id="barra-gravando" class="barra-gravando" hidden>
+            <span class="ponto-rec"></span> Gravando <b id="grav-tempo">0:00</b>
+            <span class="dica-grav" id="grav-dica">Solte pra enviar. Arraste pra fora pra cancelar.</span>
+          </div>
           <form id="form-msg" class="compositor">
-            <button type="button" id="btn-anexo" class="icone anexo" title="Enviar imagem" data-icone="mais"></button>
-            <input type="file" id="in-arquivo" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+            <button type="button" id="btn-anexo" class="icone anexo" title="Enviar arquivo, criar enquete ou evento" data-icone="mais"></button>
+            <input type="file" id="in-arquivo" multiple hidden>
             <textarea id="in-msg" rows="1" maxlength="4000" placeholder="Conversar em #geral"></textarea>
+            <button type="button" id="btn-emoji" class="icone comp-btn" title="Emoji" data-icone="emoji"></button>
+            <button type="button" id="btn-gravar" class="icone comp-btn" title="Segure pra gravar um áudio" data-icone="mic"></button>
           </form>
           <div class="digitando" id="digitando"></div>
         </div>
-        <div id="soltar" class="soltar" hidden>Solte a imagem para enviar</div>
+        <div id="soltar" class="soltar" hidden>Solte o arquivo para enviar</div>
       </section>
 
       <section id="vista-voz" class="vista-voz" hidden>
-        <div id="telas" class="telas"></div>
-        <div id="pessoas" class="pessoas"></div>
-        <div class="barra-call">
-          <button id="btn-mudo-call" class="redondo" type="button" title="Silenciar microfone" data-icone="mic"></button>
-          <button id="btn-tela" class="redondo" type="button" title="Compartilhar tela" data-icone="tela"></button>
-          <button id="btn-sair-call" class="redondo perigo" type="button" title="Sair da call" data-icone="desligar"></button>
+        <div class="area-call">
+          <div id="telas" class="telas"></div>
+          <div id="pessoas" class="pessoas"></div>
+          <div id="dica-ptt" class="dica-ptt" hidden></div>
+          <div class="barra-call">
+            <button id="btn-mudo-call" class="redondo" type="button" title="Silenciar microfone" data-icone="mic"></button>
+            <button id="btn-tela" class="redondo" type="button" title="Compartilhar tela" data-icone="tela"></button>
+            <button id="btn-sons" class="redondo" type="button" title="Soundboard" data-icone="sons"></button>
+            <button id="btn-assistir" class="redondo" type="button" title="Assistir junto (YouTube)" data-icone="assistir"></button>
+            <button id="btn-clipe" class="redondo" type="button" title="Salvar clipe da transmissão" data-icone="tesoura" hidden></button>
+            <button id="btn-chat-call" class="redondo" type="button" title="Chat da sala" data-icone="chat"></button>
+            <button id="btn-sair-call" class="redondo perigo" type="button" title="Sair da call" data-icone="desligar"></button>
+          </div>
+        </div>
+        <div id="lado-chat" class="lado-chat" hidden>
+          <div class="lado-cab"><span data-icone="chat"></span><b id="lado-titulo">Chat da sala</b><button type="button" class="icone" id="btn-fechar-chat-call" title="Fechar chat">✕</button></div>
         </div>
       </section>
     </main>
 
     <aside id="membros" class="membros"></aside>
+    <aside id="painel" class="painel" hidden>
+      <header class="painel-cab"><b id="painel-titulo"></b><button type="button" class="icone" id="painel-fechar" title="Fechar">✕</button></header>
+      <div id="painel-corpo" class="painel-corpo"></div>
+    </aside>
   </div>
 
   <div id="banner-versao" class="banner-versao" hidden>
@@ -152,6 +183,15 @@
     </div>
   </div>
   <div id="aviso" class="aviso" hidden></div>
+  <div id="toast-som" class="toast-som" hidden></div>
+
+  <dialog id="dlg-form" class="dialogo">
+    <form id="form-dlg" method="dialog">
+      <div class="dlg-cab"><h2 id="dlg-form-titulo"></h2><button type="button" class="icone fechar" id="dlg-form-fechar" title="Fechar">✕</button></div>
+      <div class="dlg-corpo" id="dlg-form-corpo"></div>
+      <div class="dlg-rodape"><span class="dlg-extra" id="dlg-form-extra"></span><button type="button" class="btn link" id="dlg-form-cancelar">Cancelar</button><button type="submit" class="btn primario" id="dlg-form-ok">OK</button></div>
+    </form>
+  </dialog>
 
   <dialog id="dlg-config" class="dialogo">
     <div class="dlg-cab">
@@ -201,6 +241,19 @@
           <label class="check"><input type="checkbox" id="chk-anticlique" checked> Ignorar cliques de teclado e mouse</label>
         </div>
         <small class="dica">Dica: clique em "Testar microfone" e digite no teclado sem falar. Aumente o corte até a barra parar de ficar verde com o teclado, mas ainda ficar verde quando você fala.</small>
+        <div class="rotulo-campo">Modo de entrada</div>
+        <div class="modo-entrada">
+          <label class="check"><input type="radio" name="modo-entrada" value="voz" id="rad-voz"> Detecção de voz</label>
+          <label class="check"><input type="radio" name="modo-entrada" value="ptt" id="rad-ptt"> Aperte para falar</label>
+        </div>
+        <div class="linha-ptt" id="linha-ptt" hidden>
+          <span>Tecla:</span><kbd id="txt-tecla">nenhuma</kbd>
+          <button type="button" class="btn pequeno" id="btn-tecla">Escolher tecla</button>
+          <small id="dica-tecla"></small>
+        </div>
+        <label>Volume do soundboard <input type="range" id="rng-sons" min="0" max="100" step="1"></label>
+        <label class="check" id="lbl-clipes"><input type="checkbox" id="chk-clipes"> Guardar os últimos segundos das transmissões de tela pra salvar clipes (usa um pouco mais de processador)</label>
+        <label class="check" id="lbl-jogo" hidden><input type="checkbox" id="chk-jogo"> Mostrar pros outros o jogo que eu estou jogando</label>
         <label class="check" id="lbl-notif"><input type="checkbox" id="chk-notif"> Avisar mensagens novas quando a aba estiver em segundo plano</label>
         <div class="dois">
           <label>Qualidade da tela
@@ -228,6 +281,10 @@
         </div>
         <small>Gerar outro código invalida o anterior. Quem já tem conta continua entrando normalmente.</small>
         <div id="adm-membros" class="adm-membros"></div>
+        <div class="adm-backup">
+          <button type="button" class="btn pequeno" id="adm-backup">Baixar backup</button>
+          <small>Mensagens, contas e configurações (sem os arquivos enviados). O servidor também guarda um backup por dia dos últimos 14 dias.</small>
+        </div>
       </section>
 
       <section class="dlg-secao">
@@ -250,5 +307,6 @@
   </dialog>
 
   <script src="/app.js"></script>
+  <script src="/extras.js"></script>
 </body>
 </html>

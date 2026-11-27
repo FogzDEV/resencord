@@ -16,16 +16,25 @@
  *   TURN_USUARIO    usuário do TURN
  *   TURN_SENHA      senha do TURN
  *   LINK_APP        link do instalador do app de Windows (vazio = esconde o botão)
- *   DATA_DIR        pasta onde ficam contas, histórico e imagens (padrão ./data)
+ *   DATA_DIR        pasta onde ficam contas, histórico e arquivos (padrão ./data)
+ *   BACKUP_URL      (opcional) endereço com permissão de escrita (ex: link pré-autenticado de um bucket
+ *                   do Oracle Object Storage terminando em /o/) pra mandar o backup diário pra fora da VM
+ *   PREVIAS         "0" desliga as prévias de links
  *
  * Comandos de administração (rode com o servidor PARADO):
  *   node server.js --listar-contas
  *   node server.js --resetar-senha <usuario> <nova-senha>
  *   node server.js --tornar-admin <usuario> | --remover-admin <usuario> | --desbanir <usuario>
  *   node server.js --apagar-conta <usuario>
+ *   node server.js --backup                      (cria um backup agora)
+ *   node server.js --restaurar <arquivo.json.gz> (volta um backup)
  */
 
 const http = require('http');
+const https = require('https');
+const net = require('net');
+const dns = require('dns');
+const zlib = require('zlib');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -37,22 +46,29 @@ const NOME_SERVIDOR = process.env.NOME_SERVIDOR || 'Resencord';
 const LINK_APP = process.env.LINK_APP ?? 'https://github.com/FogzDEV/resencord/releases/latest/download/Resencord-Setup.exe';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const MAX_UPLOAD = 10 * 1024 * 1024;
+const MAX_UPLOAD = 50 * 1024 * 1024;
+const MAX_SOM = 2 * 1024 * 1024;
 const MAX_WS_MSG = 1024 * 1024;
-const HISTORICO_MAX = 1000;
+const HISTORICO_MAX = 3000;
 const HISTORICO_ENVIO = 150;
 const SESSAO_DIAS = 180;
+const BACKUPS_GUARDADOS = 14;
 
 const slug = (s) =>
   s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'canal';
 const lista = (v, padrao) => (v || padrao).split(',').map((s) => s.trim()).filter(Boolean);
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+const normalizar = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 const canais = {
   texto: lista(process.env.CANAIS_TEXTO, 'geral,jogos,memes').map((n) => ({ id: 't-' + slug(n), nome: slug(n) })),
   voz: lista(process.env.CANAIS_VOZ, 'Sala 1,Sala 2').map((n) => ({ id: 'v-' + slug(n), nome: n })),
 };
+// canais que guardam mensagens: os de texto e o chat de cada sala de voz (as DMs entram sob demanda)
+const CANAIS_FIXOS = new Set([...canais.texto, ...canais.voz].map((c) => c.id));
 
 const ice = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 if (process.env.TURN_URL) {
@@ -61,15 +77,38 @@ if (process.env.TURN_URL) {
 
 const CORES = ['#5865f2', '#eb459e', '#3ba55c', '#faa61a', '#ed4245', '#f47b67', '#00b0f4', '#9b84ec', '#e67e22', '#1abc9c', '#57f287', '#fee75c'];
 const RE_COR = /^#[0-9a-f]{6}$/i;
-const RE_UPLOAD = /^\/uploads\/[a-f0-9]{32}\.(png|jpg|gif|webp)$/;
+const RE_UPLOAD = /^\/uploads\/[a-f0-9]{32}\.(png|jpg|gif|webp)$/; // imagens (fotos de perfil e imagens no chat)
+const RE_ARQUIVO = /^\/uploads\/[a-f0-9]{32}\.[a-z0-9]{1,8}$/; // qualquer arquivo enviado
 const RE_USUARIO = /^[a-z0-9_.]{3,20}$/;
+const RE_DM = /^d-([a-f0-9]{16})-([a-f0-9]{16})$/;
+const RE_YT = /^[A-Za-z0-9_-]{11}$/;
+
+const TIPO_EXT = {
+  png: 'imagem', jpg: 'imagem', gif: 'imagem', webp: 'imagem',
+  mp4: 'video', webm: 'video', mov: 'video', m4v: 'video',
+  mp3: 'audio', ogg: 'audio', oga: 'audio', opus: 'audio', wav: 'audio', m4a: 'audio', aac: 'audio', flac: 'audio', weba: 'audio',
+};
+const EXT_DO_TIPO = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp',
+  'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+  'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/webm': 'weba', 'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/flac': 'flac', 'application/pdf': 'pdf', 'application/zip': 'zip', 'text/plain': 'txt',
+};
+
+// sons que já vêm no soundboard
+const SONS_PADRAO = [
+  ['buzina', 'Buzina', '📯'], ['badumtss', 'Ba dum tss', '🥁'], ['trombone', 'Trombone triste', '🎺'],
+  ['sino', 'Sino', '🔔'], ['aplausos', 'Aplausos', '👏'], ['grilos', 'Grilos', '🦗'],
+  ['vitoria', 'Vitória', '🏆'], ['suspense', 'Suspense', '😱'],
+].filter(([id]) => fs.existsSync(path.join(PUBLIC_DIR, 'sons', id + '.mp3')))
+  .map(([id, nome, emoji]) => ({ id: 'p-' + id, nome, emoji, url: `/sons/${id}.mp3`, padrao: true }));
 
 // versão = impressão digital dos arquivos do app; quando muda, os navegadores recarregam sozinhos
 function calcularVersao() {
   const h = crypto.createHash('sha1');
   const arquivos = ['server.js', ...fs.readdirSync(PUBLIC_DIR).sort().map((n) => path.join('public', n))];
   for (const f of arquivos) {
-    try { h.update(f); h.update(fs.readFileSync(path.join(__dirname, f))); } catch { /* ignora */ }
+    try { h.update(f); h.update(fs.readFileSync(path.join(__dirname, f))); } catch { /* pastas */ }
   }
   return h.digest('hex').slice(0, 12);
 }
@@ -84,6 +123,7 @@ function arquivoJSON(nome, padrao) {
   try { dados = JSON.parse(fs.readFileSync(caminho, 'utf8')); } catch { /* primeira vez */ }
   let timer = null;
   const arq = {
+    nome,
     dados,
     salvarAgora() {
       clearTimeout(timer);
@@ -105,10 +145,15 @@ const arqMensagens = arquivoJSON('mensagens.json', {});
 const arqContas = arquivoJSON('contas.json', { contas: {} });
 const arqSessoes = arquivoJSON('sessoes.json', {});
 const arqConfig = arquivoJSON('config.json', {});
+const arqLidas = arquivoJSON('lidas.json', {});
+const arqSons = arquivoJSON('sons.json', { lista: [] });
+const arqLembretes = arquivoJSON('lembretes.json', { lista: [] });
+const TODOS_ARQUIVOS = [arqMensagens, arqContas, arqSessoes, arqConfig, arqLidas, arqSons, arqLembretes];
+const ARQUIVOS_BACKUP = [arqMensagens, arqContas, arqConfig, arqLidas, arqSons, arqLembretes];
 const mensagens = arqMensagens.dados;
 const contas = arqContas.dados.contas;
 const sessoes = arqSessoes.dados;
-for (const c of canais.texto) if (!Array.isArray(mensagens[c.id])) mensagens[c.id] = [];
+for (const id of CANAIS_FIXOS) if (!Array.isArray(mensagens[id])) mensagens[id] = [];
 const convite = () => (typeof arqConfig.dados.convite === 'string' ? arqConfig.dados.convite : CODIGO_CONVITE);
 
 // sem nenhum administrador (servidor novo ou atualizado): a conta mais antiga vira administradora
@@ -121,7 +166,39 @@ function garantirAdmin() {
     console.log(`Administrador(a): ${maisAntiga.usuario}`);
   }
 }
-garantirAdmin();
+
+// ---------------------------------------------------------------- backup
+const hojeISO = () => new Date().toISOString().slice(0, 10);
+function montarBackup() {
+  const arquivos = {};
+  for (const a of ARQUIVOS_BACKUP) arquivos[a.nome] = a.dados;
+  return zlib.gzipSync(JSON.stringify({ resencord: 1, criado: Date.now(), versao: VERSAO, arquivos }));
+}
+function fazerBackup() {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const nome = `resencord-${hojeISO()}.json.gz`;
+  const dados = montarBackup();
+  fs.writeFileSync(path.join(BACKUP_DIR, nome), dados);
+  const antigos = fs.readdirSync(BACKUP_DIR).filter((n) => /^resencord-\d{4}-\d{2}-\d{2}\.json\.gz$/.test(n)).sort();
+  for (const n of antigos.slice(0, Math.max(0, antigos.length - BACKUPS_GUARDADOS))) fs.unlinkSync(path.join(BACKUP_DIR, n));
+  arqConfig.dados.ultimoBackup = Date.now();
+  arqConfig.salvar();
+  console.log(`Backup criado: ${nome} (${Math.round(dados.length / 1024)} KB)`);
+  if (process.env.BACKUP_URL) enviarBackupFora(nome, dados);
+  return nome;
+}
+function enviarBackupFora(nome, dados) {
+  let url;
+  try { url = new URL(process.env.BACKUP_URL.replace(/\/?$/, '/') + nome); } catch { return console.error('BACKUP_URL inválida'); }
+  const req = https.request(url, { method: 'PUT', headers: { 'Content-Type': 'application/gzip', 'Content-Length': dados.length }, timeout: 60e3 }, (res) => {
+    res.resume();
+    if (res.statusCode >= 300) console.error(`Backup externo falhou: HTTP ${res.statusCode}`);
+    else console.log('Backup externo enviado.');
+  });
+  req.on('error', (e) => console.error('Backup externo falhou:', e.message));
+  req.on('timeout', () => req.destroy(new Error('tempo esgotado')));
+  req.end(dados);
+}
 
 // ---------------------------------------------------------------- contas e sessões
 const hashSenha = (senha, sal) => new Promise((ok, erro) =>
@@ -187,7 +264,6 @@ function registrarFalha(req) {
   t.n++;
   tentativas.set(ip, t);
 }
-setInterval(() => { const agora = Date.now(); for (const [ip, t] of tentativas) if (t.ate < agora) tentativas.delete(ip); }, 60e3).unref();
 
 const iguaisSeguro = (a, b) => {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
@@ -233,36 +309,61 @@ if (args.length) {
       arqContas.salvarAgora();
       arqSessoes.salvarAgora();
       console.log(`Conta "${c.usuario}" apagada (as mensagens antigas continuam no histórico).`);
+    } else if (cmd === '--backup') {
+      const nome = fazerBackup();
+      arqConfig.salvarAgora();
+      console.log(`Salvo em ${path.join(BACKUP_DIR, nome)}`);
+    } else if (cmd === '--restaurar' && usuario) {
+      let pacote;
+      try { pacote = JSON.parse(zlib.gunzipSync(fs.readFileSync(usuario)).toString('utf8')); } catch (e) { console.error('Não consegui ler o backup:', e.message); process.exit(1); }
+      if (!pacote || pacote.resencord !== 1 || typeof pacote.arquivos !== 'object') { console.error('Esse arquivo não é um backup do Resencord.'); process.exit(1); }
+      const guarda = path.join(BACKUP_DIR, 'antes-de-restaurar-' + Date.now());
+      fs.mkdirSync(guarda, { recursive: true });
+      for (const a of ARQUIVOS_BACKUP) {
+        const atual = path.join(DATA_DIR, a.nome);
+        if (fs.existsSync(atual)) fs.copyFileSync(atual, path.join(guarda, a.nome));
+        if (pacote.arquivos[a.nome] !== undefined) fs.writeFileSync(atual, JSON.stringify(pacote.arquivos[a.nome]));
+      }
+      console.log(`Backup de ${new Date(pacote.criado).toLocaleString('pt-BR')} restaurado. Os dados de antes ficaram em ${guarda}`);
     } else {
-      console.log('Uso:\n  node server.js --listar-contas\n  node server.js --resetar-senha <usuario> <nova-senha>\n  node server.js --tornar-admin <usuario>\n  node server.js --remover-admin <usuario>\n  node server.js --desbanir <usuario>\n  node server.js --apagar-conta <usuario>');
+      console.log('Uso:\n  node server.js --listar-contas\n  node server.js --resetar-senha <usuario> <nova-senha>\n  node server.js --tornar-admin <usuario>\n  node server.js --remover-admin <usuario>\n  node server.js --desbanir <usuario>\n  node server.js --apagar-conta <usuario>\n  node server.js --backup\n  node server.js --restaurar <arquivo.json.gz>');
       process.exit(1);
     }
     process.exit(0);
   })();
   return;
 }
+garantirAdmin();
+// "não lidas" começam a contar a partir daqui pra quem já tinha conta antes desse recurso existir
+if (!arqConfig.dados.inicioLidas) { arqConfig.dados.inicioLidas = Date.now(); arqConfig.salvar(); }
+setInterval(() => { const agora = Date.now(); for (const [ip, t] of tentativas) if (t.ate < agora) tentativas.delete(ip); }, 60e3).unref();
 
 // ---------------------------------------------------------------- estado em memória
-/** conexões autenticadas: cid -> { cid, uid, conn, voz, mudo, surdo, tela } */
+/** conexões autenticadas: cid -> { cid, uid, conn, voz, mudo, surdo, tela, ausente, jogo } */
 const conectados = new Map();
+/** assistir junto: canal de voz -> { video, titulo, tocando, pos, ts, por } */
+const assistindo = new Map();
 
-// presença: quem aparece online e com qual status (invisível não aparece)
+// presença: quem aparece online, com qual status e o que está jogando (invisível não aparece)
 function online() {
   const porConta = new Map();
   for (const c of conectados.values()) {
-    const p = porConta.get(c.uid) || { todasAusentes: true };
+    const p = porConta.get(c.uid) || { todasAusentes: true, jogo: null };
     if (!c.ausente) p.todasAusentes = false;
+    if (c.jogo && !p.jogo) p.jogo = c.jogo;
     porConta.set(c.uid, p);
   }
-  const lista = [];
+  const res = [];
   for (const [uid, p] of porConta) {
     const conta = contas[uid];
     if (!conta) continue;
     const escolhido = conta.status || 'online';
     if (escolhido === 'invisivel') continue;
-    lista.push({ uid, status: escolhido === 'online' && p.todasAusentes ? 'ausente' : escolhido });
+    const item = { uid, status: escolhido === 'online' && p.todasAusentes ? 'ausente' : escolhido };
+    if (p.jogo) item.jogo = p.jogo;
+    res.push(item);
   }
-  return lista;
+  return res;
 }
 const avisarPresenca = () => transmitir({ t: 'online', online: online() });
 function derrubarConta(uid, msg) {
@@ -284,6 +385,256 @@ function estadoVoz() {
 function transmitir(obj, excetoCid) {
   const s = JSON.stringify(obj);
   for (const c of conectados.values()) if (c.cid !== excetoCid) c.conn.send(s);
+}
+function transmitirSala(canalVoz, obj) {
+  const s = JSON.stringify(obj);
+  for (const c of conectados.values()) if (c.voz === canalVoz) c.conn.send(s);
+}
+
+// ---- canais de mensagem: texto, chat das salas de voz e DMs (conversa entre duas contas)
+const ehDM = (id) => typeof id === 'string' && RE_DM.test(id);
+const membrosDM = (id) => { const m = RE_DM.exec(id); return m ? [m[1], m[2]] : []; };
+const idDM = (a, b) => 'd-' + [a, b].sort().join('-');
+function podeVer(conta, canal) {
+  if (CANAIS_FIXOS.has(canal)) return true;
+  return ehDM(canal) && membrosDM(canal).includes(conta.id);
+}
+function transmitirCanal(canal, obj, excetoCid) {
+  if (!ehDM(canal)) return transmitir(obj, excetoCid);
+  const quem = membrosDM(canal);
+  const s = JSON.stringify(obj);
+  for (const c of conectados.values()) if (quem.includes(c.uid) && c.cid !== excetoCid) c.conn.send(s);
+}
+function canaisVisiveis(conta) {
+  return [...CANAIS_FIXOS, ...Object.keys(mensagens).filter((id) => ehDM(id) && membrosDM(id).includes(conta.id))];
+}
+
+function extrairMencoes(texto) {
+  const uids = new Set();
+  let todos = false;
+  for (const [, u] of String(texto || '').matchAll(/(?:^|[^\w@])@([a-z0-9_.]{2,20})/gi)) {
+    const nome = u.toLowerCase().replace(/\.+$/, '');
+    if (['todos', 'everyone', 'here', 'aqui'].includes(nome)) todos = true;
+    else { const c = contaPorUsuario(nome); if (c) uids.add(c.id); }
+  }
+  return { mencoes: [...uids], todos };
+}
+
+function acharMsg(conta, canal, id) {
+  if (!podeVer(conta, canal)) return null;
+  const arr = mensagens[canal];
+  return arr ? arr.find((x) => x.id === id) || null : null;
+}
+
+function limparNomeArquivo(n) {
+  return str(n, 120).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim();
+}
+function validarArquivo(a) {
+  if (!a || typeof a !== 'object' || typeof a.url !== 'string' || !RE_ARQUIVO.test(a.url)) return null;
+  let tamanho;
+  try { tamanho = fs.statSync(path.join(UPLOAD_DIR, path.basename(a.url))).size; } catch { return null; }
+  const ext = a.url.split('.').pop();
+  let tipo = TIPO_EXT[ext] || 'outro';
+  if (a.voz && tipo === 'audio') tipo = 'voz';
+  const res = { url: a.url, nome: limparNomeArquivo(a.nome) || 'arquivo.' + ext, tamanho, tipo };
+  const d = Number(a.duracao);
+  if (Number.isFinite(d) && d > 0 && d < 7200) res.duracao = Math.round(d * 10) / 10;
+  return res;
+}
+function validarEnquete(e) {
+  if (!e || typeof e !== 'object') return null;
+  const pergunta = str(e.pergunta, 200).trim();
+  const opcoes = (Array.isArray(e.opcoes) ? e.opcoes : []).map((o) => str(o, 80).trim()).filter(Boolean).slice(0, 10);
+  if (!pergunta || opcoes.length < 2) return null;
+  return { pergunta, opcoes: opcoes.map((texto) => ({ texto, votos: [] })), multipla: !!e.multipla, encerrada: false };
+}
+function validarEvento(e, uid) {
+  if (!e || typeof e !== 'object') return null;
+  const texto = str(e.texto, 120).trim();
+  const quando = Number(e.quando);
+  if (!texto || !Number.isFinite(quando) || quando < Date.now() + 20e3 || quando > Date.now() + 90 * 864e5) return null;
+  return { texto, quando, vao: [uid], disparado: false };
+}
+
+function publicar(msg) {
+  const arr = (mensagens[msg.canal] ||= []);
+  arr.push(msg);
+  if (arr.length > HISTORICO_MAX) arr.splice(0, arr.length - HISTORICO_MAX);
+  arqMensagens.salvar();
+  transmitirCanal(msg.canal, { t: 'msg', msg });
+  if (msg.evento) {
+    arqLembretes.dados.lista.push({ canal: msg.canal, id: msg.id, quando: msg.evento.quando });
+    arqLembretes.salvar();
+  }
+  if (msg.texto) gerarPrevia(msg).catch(() => {});
+}
+const novoId = () => crypto.randomBytes(6).toString('hex');
+function msgDoBot(canal, texto, extra = {}) {
+  return { id: novoId(), canal, uid: null, bot: true, autor: 'Resencord', cor: '#5865f2', texto, ts: Date.now(), ...extra };
+}
+
+// ---- eventos marcados: na hora, o bot avisa no canal
+setInterval(() => {
+  const agora = Date.now();
+  const lista = arqLembretes.dados.lista;
+  const vencidos = lista.filter((l) => l.quando <= agora);
+  if (!vencidos.length) return;
+  arqLembretes.dados.lista = lista.filter((l) => l.quando > agora);
+  arqLembretes.salvar();
+  for (const l of vencidos) {
+    const orig = (mensagens[l.canal] || []).find((x) => x.id === l.id);
+    if (!orig || !orig.evento || orig.evento.disparado) continue;
+    orig.evento.disparado = true;
+    arqMensagens.salvar();
+    transmitirCanal(l.canal, { t: 'evento', canal: l.canal, id: orig.id, evento: orig.evento });
+    const quem = orig.evento.vao.map((uid) => contas[uid]?.usuario).filter(Boolean);
+    const texto = `⏰ Chegou a hora: **${orig.evento.texto}**` + (ehDM(l.canal) ? '' : ' @todos') +
+      (quem.length > 1 ? `\nConfirmaram: ${quem.map((u) => '@' + u).join(' ')}` : '');
+    publicar(msgDoBot(l.canal, texto, {
+      ...extrairMencoes(texto),
+      resposta: { id: orig.id, uid: orig.uid, autor: orig.autor, texto: '📅 ' + orig.evento.texto },
+    }));
+  }
+}, 5000).unref();
+
+// ---- prévias de links (com proteção pra não acessar a rede interna da VM)
+const PREVIAS = process.env.PREVIAS !== '0';
+function ipPrivado(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
+  }
+  const x = ip.toLowerCase();
+  if (x.startsWith('::ffff:')) return ipPrivado(x.slice(7));
+  return x === '::' || x === '::1' || x.startsWith('fc') || x.startsWith('fd') || x.startsWith('fe80') || x.startsWith('ff');
+}
+function lookupSeguro(host, opcoes, cb) {
+  if (typeof opcoes === 'function') { cb = opcoes; opcoes = {}; }
+  dns.lookup(host, { all: true }, (err, enderecos) => {
+    if (err) return cb(err);
+    if (!enderecos.length || enderecos.some((e) => ipPrivado(e.address))) return cb(new Error('endereço bloqueado'));
+    if (opcoes && opcoes.all) return cb(null, enderecos);
+    cb(null, enderecos[0].address, enderecos[0].family);
+  });
+}
+function baixar(url, max = 600 * 1024, redirecionamentos = 3) {
+  return new Promise((ok, erro) => {
+    let u;
+    try { u = new URL(url); } catch { return erro(new Error('url')); }
+    if (!/^https?:$/.test(u.protocol) || (u.port && !['80', '443'].includes(u.port))) return erro(new Error('url'));
+    if (net.isIP(u.hostname.replace(/^\[|\]$/g, '')) && ipPrivado(u.hostname.replace(/^\[|\]$/g, ''))) return erro(new Error('endereço bloqueado'));
+    const mod = u.protocol === 'https:' ? https : http;
+    const req = mod.get(u, {
+      lookup: lookupSeguro, timeout: 6000,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ResencordBot/1.0)', Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.5', 'Accept-Encoding': 'gzip, deflate, br', 'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.6' },
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (!redirecionamentos) return erro(new Error('redirecionamentos'));
+        return baixar(new URL(res.headers.location, u).href, max, redirecionamentos - 1).then(ok, erro);
+      }
+      if (res.statusCode !== 200) { res.resume(); return erro(new Error('HTTP ' + res.statusCode)); }
+      const tipo = String(res.headers['content-type'] || '');
+      if (!/text\/html|application\/(xhtml\+xml|json)/i.test(tipo)) { res.destroy(); return ok({ url: u.href, tipo, corpo: Buffer.alloc(0) }); }
+      const enc = String(res.headers['content-encoding'] || '').toLowerCase();
+      const fluxo = enc === 'gzip' ? res.pipe(zlib.createGunzip()) : enc === 'deflate' ? res.pipe(zlib.createInflate()) : enc === 'br' ? res.pipe(zlib.createBrotliDecompress()) : res;
+      const partes = [];
+      let total = 0;
+      let fim = false;
+      const terminar = () => { if (fim) return; fim = true; ok({ url: u.href, tipo, corpo: Buffer.concat(partes) }); };
+      fluxo.on('data', (d) => { if (fim) return; partes.push(d); total += d.length; if (total >= max) { terminar(); res.destroy(); } });
+      fluxo.on('end', terminar);
+      fluxo.on('error', () => (partes.length ? terminar() : erro(new Error('leitura'))));
+    });
+    req.on('timeout', () => req.destroy(new Error('tempo esgotado')));
+    req.on('error', erro);
+    // tempo máximo total (um site lento de propósito não segura a conexão)
+    setTimeout(() => req.destroy(new Error('tempo esgotado')), 10000).unref();
+  });
+}
+const ENTIDADES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const desescapar = (s) => String(s || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (t, e) => {
+  if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1)); try { return String.fromCodePoint(n); } catch { return t; } }
+  return ENTIDADES[e.toLowerCase()] ?? t;
+}).replace(/\s+/g, ' ').trim();
+function idYoutube(url) {
+  try {
+    const u = new URL(url);
+    const h = u.hostname.replace(/^(www|m|music)\./, '');
+    let id = null;
+    if (h === 'youtu.be') id = u.pathname.slice(1, 12);
+    else if (h === 'youtube.com' || h === 'youtube-nocookie.com') {
+      if (u.pathname === '/watch') id = u.searchParams.get('v');
+      else { const m = /^\/(shorts|embed|live|v)\/([^/?#]{11})/.exec(u.pathname); if (m) id = m[2]; }
+    }
+    return id && RE_YT.test(id) ? id : null;
+  } catch { return null; }
+}
+const RE_LINK = /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)"'*]/;
+async function previaDe(url) {
+  const yt = idYoutube(url);
+  if (yt) {
+    let titulo = '';
+    let autor = '';
+    try {
+      const r = await baixar('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + yt));
+      const j = JSON.parse(r.corpo.toString('utf8'));
+      titulo = str(j.title, 200);
+      autor = str(j.author_name, 100);
+    } catch { /* sem título */ }
+    return { tipo: 'youtube', video: yt, titulo, autor, url };
+  }
+  const r = await baixar(url);
+  if (/^image\/(png|jpeg|gif|webp)/i.test(r.tipo) && r.url.startsWith('https:')) return { tipo: 'imagem', url, imagem: r.url };
+  if (!r.corpo.length) return null;
+  let html = r.corpo.toString('utf8');
+  const cs = /<meta[^>]+charset=["']?([\w-]+)/i.exec(html)?.[1] || /charset=([\w-]+)/i.exec(r.tipo)?.[1];
+  if (cs && !/utf-?8/i.test(cs)) { try { html = new TextDecoder(cs).decode(r.corpo); } catch { /* fica utf-8 */ } }
+  const meta = {};
+  for (const [tag] of html.matchAll(/<meta\s[^>]*>/gi)) {
+    const at = {};
+    for (const m of tag.matchAll(/([a-zA-Z:_-]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/g)) at[m[1].toLowerCase()] = m[3] ?? m[4] ?? m[5];
+    const chave = (at.property || at.name || '').toLowerCase();
+    if (chave && at.content && !(chave in meta)) meta[chave] = desescapar(at.content);
+  }
+  const titulo = meta['og:title'] || meta['twitter:title'] || desescapar(/<title[^>]*>([^<]{1,300})/i.exec(html)?.[1] || '');
+  const descricao = meta['og:description'] || meta['twitter:description'] || meta.description || '';
+  let imagem = meta['og:image'] || meta['og:image:url'] || meta['twitter:image'] || '';
+  try { imagem = imagem ? new URL(imagem, r.url).href : ''; } catch { imagem = ''; }
+  if (!imagem.startsWith('https:')) imagem = '';
+  if (!titulo && !imagem) return null;
+  const cor = /^#[0-9a-f]{6}$/i.test(meta['theme-color'] || '') ? meta['theme-color'] : null;
+  return {
+    tipo: 'pagina', url, site: str(meta['og:site_name'] || new URL(r.url).hostname.replace(/^www\./, ''), 80),
+    titulo: str(titulo, 200), descricao: str(descricao, 300), imagem, cor, grande: meta['twitter:card'] === 'summary_large_image',
+  };
+}
+async function gerarPrevia(msg) {
+  if (!PREVIAS) return;
+  const url = RE_LINK.exec(msg.texto)?.[0];
+  if (!url || new RegExp('<' + url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '>').test(msg.texto)) return;
+  const previa = await previaDe(url).catch(() => null);
+  if (!previa) return;
+  const x = (mensagens[msg.canal] || []).find((y) => y.id === msg.id);
+  if (!x || RE_LINK.exec(x.texto)?.[0] !== url) return;
+  x.previa = previa;
+  arqMensagens.salvar();
+  transmitirCanal(msg.canal, { t: 'previa', canal: msg.canal, id: msg.id, previa });
+}
+
+// ---- soundboard
+const listaSons = () => [...SONS_PADRAO, ...arqSons.dados.lista];
+const avisarSons = () => transmitir({ t: 'sons', sons: listaSons() });
+
+// ---- assistir junto
+function estadoAssistir(canal) {
+  const s = assistindo.get(canal);
+  return s ? { ...s } : null;
+}
+function limparSalasVazias() {
+  const ocupadas = new Set([...conectados.values()].map((c) => c.voz).filter(Boolean));
+  for (const canal of assistindo.keys()) if (!ocupadas.has(canal)) assistindo.delete(canal);
 }
 
 // ---------------------------------------------------------------- websocket mínimo (RFC 6455)
@@ -364,7 +715,7 @@ class Conexao {
     else { cab = Buffer.alloc(10); cab[0] = 0x80 | op; cab[1] = 127; cab.writeBigUInt64BE(BigInt(data.length), 2); }
     this.socket.write(Buffer.concat([cab, data]));
   }
-  send(str) { this._frame(0x1, Buffer.from(str, 'utf8')); }
+  send(s) { this._frame(0x1, Buffer.from(s, 'utf8')); }
   ping() { this._frame(0x9, Buffer.alloc(0)); }
   close() { this._frame(0x8, Buffer.alloc(0)); this._fim(); }
 }
@@ -378,37 +729,81 @@ setInterval(() => {
   }
 }, 25000);
 
-const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+function busca(conta, consulta) {
+  let q = normalizar(str(consulta, 200));
+  const filtro = {};
+  q = q.replace(/\b(de|em|tem):(\S+)/g, (_, k, v) => { filtro[k] = v.replace(/^[@#]/, ''); return ' '; });
+  const termos = q.split(/\s+/).filter(Boolean);
+  let autor = null;
+  if (filtro.de) {
+    autor = Object.values(contas).find((c) => c.usuario === filtro.de) || Object.values(contas).find((c) => normalizar(c.nome).includes(filtro.de));
+    if (!autor) return [];
+  }
+  let lista = canaisVisiveis(conta);
+  if (filtro.em) lista = lista.filter((id) => (canais.texto.find((c) => c.id === id)?.nome || canais.voz.find((c) => c.id === id)?.nome || '').toLowerCase().includes(filtro.em));
+  const tem = {
+    imagem: (m) => !!m.imagem || m.arquivo?.tipo === 'imagem', arquivo: (m) => !!m.arquivo, link: (m) => RE_LINK.test(m.texto || ''),
+    video: (m) => m.arquivo?.tipo === 'video', audio: (m) => ['audio', 'voz'].includes(m.arquivo?.tipo), enquete: (m) => !!m.enquete, evento: (m) => !!m.evento,
+  }[filtro.tem];
+  if (!termos.length && !autor && !tem) return [];
+  const res = [];
+  for (const canal of lista) {
+    for (const m of mensagens[canal] || []) {
+      if (autor && m.uid !== autor.id) continue;
+      if (tem && !tem(m)) continue;
+      if (termos.length) {
+        const alvo = normalizar([m.texto, m.arquivo?.nome, m.enquete?.pergunta, m.evento?.texto].filter(Boolean).join(' '));
+        if (!termos.every((t) => alvo.includes(t))) continue;
+      }
+      res.push({ canal, msg: m });
+    }
+  }
+  res.sort((a, b) => b.msg.ts - a.msg.ts);
+  return res.slice(0, 60);
+}
 
 function novaConexao(conn) {
   conexoes.add(conn);
   let eu = null;
+  let ultimoSom = 0;
 
   conn.onclose = () => {
     conexoes.delete(conn);
     if (!eu) return;
     conectados.delete(eu.cid);
     avisarPresenca();
-    if (eu.voz) transmitir({ t: 'voz', voz: estadoVoz() });
+    if (eu.voz) { transmitir({ t: 'voz', voz: estadoVoz() }); limparSalasVazias(); }
   };
+
+  const responder = (obj) => conn.send(JSON.stringify(obj));
 
   conn.onmessage = (m) => {
     if (!eu) {
       if (m.t !== 'entrar') return;
       const conta = contaDaSessao(m.token);
       if (!conta) {
-        conn.send(JSON.stringify({ t: 'erro', codigo: 'sessao', msg: 'Sua sessão expirou. Entre de novo.' }));
+        responder({ t: 'erro', codigo: 'sessao', msg: 'Sua sessão expirou. Entre de novo.' });
         return setTimeout(() => conn.close(), 100);
       }
-      eu = { cid: crypto.randomBytes(8).toString('hex'), uid: conta.id, token: m.token, conn, voz: null, mudo: false, surdo: false, tela: false, ausente: false };
+      eu = { cid: crypto.randomBytes(8).toString('hex'), uid: conta.id, token: m.token, conn, voz: null, mudo: false, surdo: false, tela: false, ausente: false, jogo: null };
       conectados.set(eu.cid, eu);
       const historico = {};
-      for (const c of canais.texto) historico[c.id] = mensagens[c.id].slice(-HISTORICO_ENVIO);
-      conn.send(JSON.stringify({
-        t: 'bemvindo', versao: VERSAO, id: eu.cid, uid: conta.id, servidor: NOME_SERVIDOR, canais, historico,
-        perfis: todosPerfis(), online: online(), voz: estadoVoz(), ice,
+      const temMais = {};
+      const lidas = {};
+      const base = Math.max(conta.criado || 0, arqConfig.dados.inicioLidas || 0);
+      const minhasLidas = arqLidas.dados[conta.id] || {};
+      for (const id of canaisVisiveis(conta)) {
+        const arr = mensagens[id] || [];
+        historico[id] = arr.slice(-HISTORICO_ENVIO);
+        temMais[id] = arr.length > HISTORICO_ENVIO;
+        lidas[id] = minhasLidas[id] || base;
+      }
+      responder({
+        t: 'bemvindo', versao: VERSAO, id: eu.cid, uid: conta.id, servidor: NOME_SERVIDOR, canais, historico, temMais,
+        perfis: todosPerfis(), online: online(), voz: estadoVoz(), ice, agora: Date.now(),
         meuStatus: conta.status || 'online', convite: conta.admin ? convite() : undefined,
-      }));
+        lidas, sons: listaSons(),
+      });
       transmitir({ t: 'online', online: online() }, eu.cid);
       return;
     }
@@ -416,39 +811,158 @@ function novaConexao(conn) {
     // sessão revogada (logout em outro lugar, senha resetada)
     const conta = contas[eu.uid];
     if (!conta || conta.banida || !sessoes[chaveSessao(eu.token)]) {
-      conn.send(JSON.stringify({ t: 'erro', codigo: 'sessao', msg: 'Sua sessão terminou. Entre de novo.' }));
+      responder({ t: 'erro', codigo: 'sessao', msg: 'Sua sessão terminou. Entre de novo.' });
       return conn.close();
     }
 
     switch (m.t) {
       case 'msg': {
-        const canal = canais.texto.find((c) => c.id === m.canal);
+        const canal = m.canal;
+        if (typeof canal !== 'string') return;
+        if (ehDM(canal)) {
+          const [a, b] = membrosDM(canal);
+          if (canal !== idDM(a, b) || a === b || !membrosDM(canal).includes(conta.id)) return;
+          const outro = contas[a === conta.id ? b : a];
+          if (!outro || outro.banida) return responder({ t: 'aviso', msg: 'Essa pessoa não está mais no servidor.' });
+        } else if (!CANAIS_FIXOS.has(canal)) return;
         const texto = str(m.texto, 4000).trim();
         const imagem = typeof m.imagem === 'string' && RE_UPLOAD.test(m.imagem) ? m.imagem : null;
-        if (!canal || (!texto && !imagem)) return;
-        const msg = { id: crypto.randomBytes(6).toString('hex'), canal: canal.id, uid: conta.id, autor: conta.nome, cor: conta.cor, texto, imagem, ts: Date.now() };
+        const arquivo = validarArquivo(m.arquivo);
+        const enquete = validarEnquete(m.enquete);
+        const evento = validarEvento(m.evento, conta.id);
+        if (m.evento && !evento) return responder({ t: 'aviso', msg: 'Escolha um horário no futuro (até 90 dias).' });
+        if (!texto && !imagem && !arquivo && !enquete && !evento) return;
+        const msg = { id: novoId(), canal, uid: conta.id, autor: conta.nome, cor: conta.cor, texto, imagem, ts: Date.now() };
+        if (arquivo) msg.arquivo = arquivo;
+        if (enquete) msg.enquete = enquete;
+        if (evento) msg.evento = evento;
+        const men = extrairMencoes(texto);
+        if (men.mencoes.length) msg.mencoes = men.mencoes;
+        if (men.todos && !ehDM(canal)) msg.todos = true;
         if (typeof m.resposta === 'string') {
-          const orig = mensagens[canal.id].find((x) => x.id === m.resposta);
-          if (orig) msg.resposta = { id: orig.id, uid: orig.uid, autor: orig.autor, texto: (orig.texto || '').slice(0, 140), imagem: !!orig.imagem };
+          const orig = mensagens[canal]?.find((x) => x.id === m.resposta);
+          if (orig) msg.resposta = { id: orig.id, uid: orig.uid, autor: orig.autor, texto: (orig.texto || '').slice(0, 140), imagem: !!orig.imagem || !!orig.arquivo };
         }
-        const arr = mensagens[canal.id];
-        arr.push(msg);
-        if (arr.length > HISTORICO_MAX) arr.splice(0, arr.length - HISTORICO_MAX);
+        publicar(msg);
+        break;
+      }
+      case 'editar': {
+        const x = acharMsg(conta, m.canal, m.id);
+        if (!x || x.uid !== conta.id) return;
+        const texto = str(m.texto, 4000).trim();
+        if (texto === x.texto || (!texto && !x.imagem && !x.arquivo && !x.enquete && !x.evento)) return;
+        const linkAntes = RE_LINK.exec(x.texto || '')?.[0];
+        x.texto = texto;
+        x.editado = Date.now();
+        const men = extrairMencoes(texto);
+        x.mencoes = men.mencoes.length ? men.mencoes : undefined;
+        x.todos = men.todos && !ehDM(m.canal) ? true : undefined;
+        if (RE_LINK.exec(texto)?.[0] !== linkAntes) { delete x.previa; gerarPrevia(x).catch(() => {}); }
         arqMensagens.salvar();
-        transmitir({ t: 'msg', msg });
+        transmitirCanal(m.canal, { t: 'editada', canal: m.canal, id: x.id, texto, editado: x.editado, mencoes: x.mencoes, todos: x.todos, previa: x.previa || null });
         break;
       }
       case 'apagar': {
         const arr = mensagens[m.canal];
-        const i = arr ? arr.findIndex((x) => x.id === m.id) : -1;
-        if (i < 0 || (arr[i].uid !== conta.id && !conta.admin)) return;
+        if (!arr || !podeVer(conta, m.canal)) return;
+        const i = arr.findIndex((x) => x.id === m.id);
+        if (i < 0) return;
+        const x = arr[i];
+        const dono = x.uid === conta.id || (x.bot && (conta.admin || ehDM(m.canal)));
+        if (!dono && !(conta.admin && !ehDM(m.canal))) return;
         arr.splice(i, 1);
+        if (x.evento) { arqLembretes.dados.lista = arqLembretes.dados.lista.filter((l) => l.id !== x.id); arqLembretes.salvar(); }
         arqMensagens.salvar();
-        transmitir({ t: 'apagada', canal: m.canal, id: m.id });
+        transmitirCanal(m.canal, { t: 'apagada', canal: m.canal, id: m.id });
+        break;
+      }
+      case 'reagir': {
+        const x = acharMsg(conta, m.canal, m.id);
+        const emoji = str(m.emoji, 32);
+        if (!x || !emoji || /\s/.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(emoji)) return;
+        x.reacoes ||= {};
+        if (!x.reacoes[emoji] && Object.keys(x.reacoes).length >= 20) return;
+        const quem = (x.reacoes[emoji] ||= []);
+        const i = quem.indexOf(conta.id);
+        if (i >= 0) quem.splice(i, 1); else quem.push(conta.id);
+        if (!quem.length) delete x.reacoes[emoji];
+        if (!Object.keys(x.reacoes).length) delete x.reacoes;
+        arqMensagens.salvar();
+        transmitirCanal(m.canal, { t: 'reacoes', canal: m.canal, id: x.id, reacoes: x.reacoes || {} });
+        break;
+      }
+      case 'fixar': {
+        const x = acharMsg(conta, m.canal, m.id);
+        if (!x) return;
+        if (m.fixada && !x.fixada && mensagens[m.canal].filter((y) => y.fixada).length >= 50) return responder({ t: 'aviso', msg: 'Esse canal já tem 50 mensagens fixadas. Desafixe alguma antes.' });
+        if (m.fixada) x.fixada = true; else delete x.fixada;
+        arqMensagens.salvar();
+        transmitirCanal(m.canal, { t: 'fixada', canal: m.canal, id: x.id, fixada: !!x.fixada, uid: conta.id });
+        break;
+      }
+      case 'fixadas': {
+        if (!podeVer(conta, m.canal)) return;
+        responder({ t: 'fixadas', canal: m.canal, msgs: (mensagens[m.canal] || []).filter((x) => x.fixada).reverse() });
+        break;
+      }
+      case 'votar': {
+        const x = acharMsg(conta, m.canal, m.id);
+        const e = x?.enquete;
+        const op = e?.opcoes[m.opcao];
+        if (!op || e.encerrada) return;
+        const i = op.votos.indexOf(conta.id);
+        if (i >= 0) op.votos.splice(i, 1);
+        else {
+          if (!e.multipla) for (const o of e.opcoes) o.votos = o.votos.filter((u) => u !== conta.id);
+          op.votos.push(conta.id);
+        }
+        arqMensagens.salvar();
+        transmitirCanal(m.canal, { t: 'enquete', canal: m.canal, id: x.id, enquete: e });
+        break;
+      }
+      case 'encerrar-enquete': {
+        const x = acharMsg(conta, m.canal, m.id);
+        if (!x?.enquete || (x.uid !== conta.id && !conta.admin)) return;
+        x.enquete.encerrada = true;
+        arqMensagens.salvar();
+        transmitirCanal(m.canal, { t: 'enquete', canal: m.canal, id: x.id, enquete: x.enquete });
+        break;
+      }
+      case 'evento-ir': {
+        const x = acharMsg(conta, m.canal, m.id);
+        if (!x?.evento) return;
+        const vao = x.evento.vao;
+        const i = vao.indexOf(conta.id);
+        if (i >= 0) vao.splice(i, 1); else vao.push(conta.id);
+        arqMensagens.salvar();
+        transmitirCanal(m.canal, { t: 'evento', canal: m.canal, id: x.id, evento: x.evento });
+        break;
+      }
+      case 'historico': {
+        if (!podeVer(conta, m.canal)) return;
+        const arr = mensagens[m.canal] || [];
+        let fim = arr.findIndex((x) => x.id === m.antes);
+        if (fim < 0) { fim = arr.findIndex((x) => x.ts >= Number(m.antesTs)); if (fim < 0) fim = arr.length; }
+        let inicio = Math.max(0, fim - 100);
+        if (typeof m.ate === 'string') {
+          const i = arr.findIndex((x) => x.id === m.ate);
+          if (i >= 0 && i < inicio) inicio = Math.max(0, i - 25);
+        }
+        responder({ t: 'historico', canal: m.canal, msgs: arr.slice(inicio, fim), mais: inicio > 0, ate: m.ate || null });
+        break;
+      }
+      case 'buscar':
+        responder({ t: 'busca', q: str(m.q, 200), resultados: busca(conta, m.q) });
+        break;
+      case 'lido': {
+        if (!podeVer(conta, m.canal)) return;
+        const ts = Math.min(Number(m.ts) || 0, Date.now());
+        const minhas = (arqLidas.dados[conta.id] ||= {});
+        if (ts > (minhas[m.canal] || 0)) { minhas[m.canal] = ts; arqLidas.salvar(); }
         break;
       }
       case 'digitando':
-        if (canais.texto.some((c) => c.id === m.canal)) transmitir({ t: 'digitando', canal: m.canal, uid: conta.id }, eu.cid);
+        if (podeVer(conta, m.canal)) transmitirCanal(m.canal, { t: 'digitando', canal: m.canal, uid: conta.id }, eu.cid);
         break;
       case 'perfil': {
         const nome = str(m.nome, 32).trim();
@@ -466,12 +980,17 @@ function novaConexao(conn) {
         arqContas.salvar();
         transmitir({ t: 'perfil', perfil: perfilPublico(conta) });
         avisarPresenca();
-        conn.send(JSON.stringify({ t: 'meu-status', status: conta.status || 'online' }));
+        responder({ t: 'meu-status', status: conta.status || 'online' });
         break;
       }
       case 'ausencia':
         if (eu.ausente !== !!m.ausente) { eu.ausente = !!m.ausente; avisarPresenca(); }
         break;
+      case 'jogando': {
+        const jogo = str(m.jogo, 64).replace(/[\x00-\x1f]/g, '').trim() || null;
+        if (jogo !== eu.jogo) { eu.jogo = jogo; avisarPresenca(); }
+        break;
+      }
       // ---- administração
       case 'banir':
       case 'desbanir':
@@ -480,7 +999,7 @@ function novaConexao(conn) {
         const alvo = contas[m.uid];
         if (!alvo || alvo.id === conta.id) return;
         if (m.t === 'banir') {
-          if (alvo.admin) return conn.send(JSON.stringify({ t: 'aviso', msg: 'Tire o cargo de administrador antes de banir.' }));
+          if (alvo.admin) return responder({ t: 'aviso', msg: 'Tire o cargo de administrador antes de banir.' });
           alvo.banida = true;
           for (const [k, sess] of Object.entries(sessoes)) if (sess.uid === alvo.id) delete sessoes[k];
           arqSessoes.salvar();
@@ -506,6 +1025,7 @@ function novaConexao(conn) {
         for (const c of conectados.values()) if (contas[c.uid]?.admin) c.conn.send(JSON.stringify({ t: 'convite', codigo: convite() }));
         break;
       }
+      // ---- voz
       case 'voz-entrar': {
         if (!canais.voz.some((c) => c.id === m.canal)) return;
         eu.voz = m.canal;
@@ -513,14 +1033,16 @@ function novaConexao(conn) {
         eu.mudo = !!m.mudo;
         eu.surdo = !!m.surdo;
         const pares = [...conectados.values()].filter((c) => c.voz === m.canal && c.cid !== eu.cid).map((c) => c.cid);
+        limparSalasVazias();
         transmitir({ t: 'voz', voz: estadoVoz() });
-        conn.send(JSON.stringify({ t: 'voz-pares', canal: m.canal, pares }));
+        responder({ t: 'voz-pares', canal: m.canal, pares, assistir: estadoAssistir(m.canal), agora: Date.now() });
         break;
       }
       case 'voz-sair':
         if (!eu.voz) return;
         eu.voz = null;
         eu.tela = false;
+        limparSalasVazias();
         transmitir({ t: 'voz', voz: estadoVoz() });
         break;
       case 'voz-estado':
@@ -532,6 +1054,59 @@ function novaConexao(conn) {
       case 'sinal': {
         const alvo = conectados.get(m.para);
         if (alvo && alvo.voz && alvo.voz === eu.voz) alvo.conn.send(JSON.stringify({ t: 'sinal', de: eu.cid, dados: m.dados }));
+        break;
+      }
+      // ---- soundboard
+      case 'som-tocar': {
+        if (!eu.voz || Date.now() - ultimoSom < 1200) return;
+        const som = listaSons().find((s) => s.id === m.id);
+        if (!som) return;
+        ultimoSom = Date.now();
+        transmitirSala(eu.voz, { t: 'som-tocou', id: som.id, uid: conta.id });
+        break;
+      }
+      case 'som-add': {
+        const nome = str(m.nome, 24).trim();
+        const emoji = str(m.emoji, 16).trim() || '🔊';
+        if (!nome || typeof m.url !== 'string' || !RE_ARQUIVO.test(m.url) || TIPO_EXT[m.url.split('.').pop()] !== 'audio') return;
+        let tam = 0;
+        try { tam = fs.statSync(path.join(UPLOAD_DIR, path.basename(m.url))).size; } catch { return; }
+        if (tam > MAX_SOM) return responder({ t: 'aviso', msg: 'O som precisa ter no máximo 2 MB.' });
+        if (arqSons.dados.lista.length >= 60) return responder({ t: 'aviso', msg: 'O soundboard já tem 60 sons. Apague algum antes.' });
+        arqSons.dados.lista.push({ id: novoId(), nome, emoji, url: m.url, uid: conta.id });
+        arqSons.salvar();
+        avisarSons();
+        break;
+      }
+      case 'som-del': {
+        const i = arqSons.dados.lista.findIndex((s) => s.id === m.id);
+        if (i < 0 || (arqSons.dados.lista[i].uid !== conta.id && !conta.admin)) return;
+        arqSons.dados.lista.splice(i, 1);
+        arqSons.salvar();
+        avisarSons();
+        break;
+      }
+      // ---- assistir junto (YouTube sincronizado na sala de voz)
+      case 'assistir': {
+        if (!eu.voz) return;
+        const canal = eu.voz;
+        const pos = Math.max(0, Math.min(Number(m.pos) || 0, 24 * 3600));
+        let s = assistindo.get(canal);
+        if (m.acao === 'abrir') {
+          if (typeof m.video !== 'string' || !RE_YT.test(m.video)) return;
+          s = { video: m.video, titulo: '', tocando: true, pos, ts: Date.now(), por: conta.id };
+          assistindo.set(canal, s);
+          previaDe('https://www.youtube.com/watch?v=' + m.video).then((p) => {
+            const atual = assistindo.get(canal);
+            if (p?.titulo && atual && atual.video === m.video) { atual.titulo = p.titulo; transmitirSala(canal, { t: 'assistir', canal, estado: estadoAssistir(canal), agora: Date.now() }); }
+          }).catch(() => {});
+        } else if (!s) return;
+        else if (m.acao === 'play') Object.assign(s, { tocando: true, pos, ts: Date.now() });
+        else if (m.acao === 'pause') Object.assign(s, { tocando: false, pos, ts: Date.now() });
+        else if (m.acao === 'seek') Object.assign(s, { pos, ts: Date.now() });
+        else if (m.acao === 'fechar') { assistindo.delete(canal); s = null; }
+        else return;
+        transmitirSala(canal, { t: 'assistir', canal, estado: estadoAssistir(canal), agora: Date.now(), uid: conta.id, acao: m.acao });
         break;
       }
     }
@@ -550,22 +1125,44 @@ function derrubarSessoes(uid, exceto) {
 // ---------------------------------------------------------------- http
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg',
+  '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.weba': 'audio/webm', '.mp4': 'video/mp4', '.m4v': 'video/mp4',
+  '.webm': 'video/webm', '.mov': 'video/quicktime', '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8',
 };
-const EXT_IMAGEM = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+// arquivos enviados que o navegador pode mostrar; o resto sempre baixa (nunca roda como página do site)
+const INLINE_SEGURO = new Set(['.png', '.jpg', '.gif', '.webp', '.mp3', '.ogg', '.oga', '.opus', '.wav', '.m4a', '.aac', '.flac', '.weba', '.mp4', '.m4v', '.webm', '.mov', '.pdf', '.txt']);
 
-function servirArquivo(res, base, rel, cacheLongo) {
+function servirArquivo(req, res, base, rel, ehUpload) {
   const alvo = path.resolve(base, '.' + rel);
   if (!alvo.startsWith(base + path.sep)) { res.writeHead(404); return res.end(); }
   fs.stat(alvo, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Não encontrado'); }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(alvo).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': st.size,
+    const ext = path.extname(alvo).toLowerCase();
+    const cab = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': cacheLongo ? 'public, max-age=31536000, immutable' : 'no-cache',
-    });
-    fs.createReadStream(alvo).pipe(res);
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': ehUpload ? 'public, max-age=31536000, immutable' : 'no-cache',
+    };
+    if (ehUpload) {
+      if (!INLINE_SEGURO.has(ext)) { cab['Content-Type'] = 'application/octet-stream'; cab['Content-Disposition'] = 'attachment'; }
+      if (ext !== '.pdf') cab['Content-Security-Policy'] = 'sandbox';
+    }
+    let inicio = 0;
+    let fim = st.size - 1;
+    let status = 200;
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (range && st.size > 0) {
+      if (range[1] === '') { inicio = Math.max(0, st.size - Number(range[2])); } else { inicio = Number(range[1]); if (range[2] !== '') fim = Math.min(fim, Number(range[2])); }
+      if (inicio > fim || inicio >= st.size) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+      status = 206;
+      cab['Content-Range'] = `bytes ${inicio}-${fim}/${st.size}`;
+    }
+    cab['Content-Length'] = st.size ? fim - inicio + 1 : 0;
+    res.writeHead(status, cab);
+    if (req.method === 'HEAD' || !st.size) return res.end();
+    fs.createReadStream(alvo, { start: inicio, end: fim }).pipe(res);
   });
 }
 
@@ -603,6 +1200,7 @@ async function api(req, res, p) {
       return json(res, 403, { erro: 'Código de convite incorreto.', campo: 'convite' });
     }
     if (!RE_USUARIO.test(usuario)) return json(res, 400, { erro: 'Use de 3 a 20 caracteres: letras minúsculas, números, ponto ou _.', campo: 'usuario' });
+    if (['todos', 'everyone', 'here', 'aqui'].includes(usuario)) return json(res, 400, { erro: 'Esse nome de usuário é reservado.', campo: 'usuario' });
     if (senha.length < 6) return json(res, 400, { erro: 'A senha precisa ter pelo menos 6 caracteres.', campo: 'senha' });
     if (contaPorUsuario(usuario)) return json(res, 409, { erro: 'Esse nome de usuário já está em uso.', campo: 'usuario' });
     const conta = { id: crypto.randomBytes(8).toString('hex'), usuario, nome, cor: CORES[Object.keys(contas).length % CORES.length], avatar: null, criado: Date.now() };
@@ -647,13 +1245,29 @@ async function api(req, res, p) {
     derrubarSessoes(conta.id, token);
     return json(res, 200, { ok: true });
   }
+  if (p === '/api/backup') {
+    if (!conta.admin) return json(res, 403, { erro: 'Só administradores podem baixar o backup.' });
+    const dados = montarBackup();
+    res.writeHead(200, {
+      'Content-Type': 'application/gzip', 'Content-Length': dados.length, 'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="resencord-backup-${hojeISO()}.json.gz"`,
+    });
+    return res.end(dados);
+  }
   return json(res, 404, { erro: 'Não encontrado' });
 }
 
-function upload(req, res) {
+function upload(req, res, url) {
   if (!contaDaSessao(tokenDoPedido(req))) return json(res, 401, { erro: 'Sessão expirada.' });
-  const ext = EXT_IMAGEM[(req.headers['content-type'] || '').split(';')[0].trim()];
-  if (!ext) return json(res, 415, { erro: 'Só imagens PNG, JPG, GIF ou WEBP.' });
+  const tipo = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const nomeOriginal = str(url.searchParams.get('nome'), 200);
+  let ext = EXT_DO_TIPO[tipo];
+  if (!ext || !tipo.startsWith('image/')) {
+    const doNome = (/\.([a-z0-9]{1,8})$/i.exec(nomeOriginal)?.[1] || '').toLowerCase().replace(/^jpeg$/, 'jpg');
+    if (doNome && !['png', 'jpg', 'gif', 'webp'].includes(doNome)) ext = doNome; // imagem só vale com o tipo certo
+    else if (!ext) ext = 'bin';
+  }
+  if (Number(req.headers['content-length']) > MAX_UPLOAD) return json(res, 413, { erro: 'Arquivo maior que 50 MB.' });
   const nome = crypto.randomBytes(16).toString('hex') + '.' + ext;
   const destino = path.join(UPLOAD_DIR, nome);
   const out = fs.createWriteStream(destino);
@@ -665,12 +1279,12 @@ function upload(req, res) {
       abortado = true;
       out.destroy();
       fs.unlink(destino, () => {});
-      json(res, 413, { erro: 'Imagem maior que 10 MB.' });
+      json(res, 413, { erro: 'Arquivo maior que 50 MB.' });
       req.destroy();
     }
   });
   req.pipe(out);
-  out.on('finish', () => { if (!abortado) json(res, 200, { url: '/uploads/' + nome }); });
+  out.on('finish', () => { if (!abortado) json(res, 200, { url: '/uploads/' + nome, tamanho: total, tipo: TIPO_EXT[ext] || 'outro' }); });
   out.on('error', () => { if (!abortado) json(res, 500, { erro: 'Falha ao salvar.' }); });
 }
 
@@ -689,10 +1303,10 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && p.startsWith('/api/')) {
     return api(req, res, p).catch((e) => { console.error(e); if (!res.headersSent) json(res, 500, { erro: 'Erro no servidor.' }); });
   }
-  if (req.method === 'POST' && p === '/upload') return upload(req, res);
+  if (req.method === 'POST' && p === '/upload') return upload(req, res, url);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
-  if (p.startsWith('/uploads/')) return servirArquivo(res, UPLOAD_DIR, p.slice('/uploads'.length), true);
-  return servirArquivo(res, PUBLIC_DIR, p === '/' ? '/index.html' : p, false);
+  if (p.startsWith('/uploads/')) return servirArquivo(req, res, UPLOAD_DIR, p.slice('/uploads'.length), true);
+  return servirArquivo(req, res, PUBLIC_DIR, p === '/' ? '/index.html' : p, false);
 });
 
 server.on('upgrade', (req, socket) => {
@@ -715,8 +1329,17 @@ server.listen(PORT, process.env.HOST || undefined, () => {
   console.log(`  Versão: ${VERSAO}\n`);
 });
 
+// backup diário dos dados (fica em DATA_DIR/backups, guarda os últimos 14 dias)
+function backupSeVencido() {
+  if (!Object.keys(contas).length) return;
+  if (Date.now() - (arqConfig.dados.ultimoBackup || 0) < 23 * 3600e3) return;
+  try { fazerBackup(); } catch (e) { console.error('Backup falhou:', e.message); }
+}
+setTimeout(backupSeVencido, 60e3).unref();
+setInterval(backupSeVencido, 3600e3).unref();
+
 function salvarESair() {
-  for (const a of [arqMensagens, arqContas, arqSessoes, arqConfig]) if (a.pendente()) a.salvarAgora();
+  for (const a of TODOS_ARQUIVOS) if (a.pendente()) a.salvarAgora();
   process.exit(0);
 }
 process.on('SIGINT', salvarESair);

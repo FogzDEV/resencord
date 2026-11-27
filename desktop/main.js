@@ -4,13 +4,19 @@
  * O app abre o site do Resencord numa janela própria. Por isso o chat, a call e o visual
  * atualizam sozinhos junto com o servidor. Este arquivo só cuida do que o navegador não faz:
  * seletor de tela com miniaturas, som do PC na transmissão (Windows), atalhos que funcionam
- * dentro de jogos, bandeja do sistema, notificações e atualização do próprio programa.
+ * dentro de jogos (mudo, ensurdecer, clipe e aperte-para-falar), bandeja do sistema,
+ * "jogando agora", notificações e atualização do próprio programa.
  */
 const {
   app, BrowserWindow, session, desktopCapturer, ipcMain, Tray, Menu, shell,
-  globalShortcut, nativeImage,
+  globalShortcut, nativeImage, Notification,
 } = require('electron');
 const path = require('path');
+const { iniciarDeteccao } = require('./jogos');
+
+// teclado e mouse no sistema todo (pro aperte-para-falar funcionar com o jogo na frente)
+let uio = null;
+try { ({ uIOhook: uio } = require('uiohook-napi')); } catch (e) { console.warn('Aperte-para-falar global indisponível:', e.message); }
 
 const SERVIDOR = process.env.RESENCORD_URL || 'https://resencord.duckdns.org';
 const ORIGEM = new URL(SERVIDOR).origin;
@@ -64,6 +70,7 @@ function criarJanela(oculta) {
       sandbox: true,
       backgroundThrottling: false,
       spellcheck: true,
+      autoplayPolicy: 'no-user-gesture-required',
     },
   });
   janela.webContents.setUserAgent(`${janela.webContents.getUserAgent()} ResencordDesktop/${app.getVersion()}`);
@@ -99,6 +106,7 @@ function criarBandeja() {
       { label: 'Abrir o Resencord', click: mostrar },
       { label: 'Silenciar / ativar microfone', click: () => executar('alternarMudo') },
       { label: 'Ensurdecer / voltar a ouvir', click: () => executar('alternarSurdo') },
+      { label: 'Salvar clipe da transmissão (Ctrl+Shift+X)', click: () => enviarPagina('clipe') },
       { type: 'separator' },
       {
         label: 'Iniciar com o Windows', type: 'checkbox', checked: login.openAtLogin,
@@ -171,6 +179,76 @@ function configurarSessao() {
   });
 }
 
+// ---------------------------------------------------------------- ponte com a página
+function enviarPagina(canal, ...dados) {
+  if (janela && !janela.isDestroyed()) janela.webContents.send(canal, ...dados);
+}
+const daJanela = (e) => !!janela && e.sender === janela.webContents && daOrigem(e.senderFrame?.url || e.sender.getURL());
+
+// ---- aperte-para-falar global
+let uioLigado = false;
+let pttAlvo = null; // { tipo: 'tecla', codigo } | { tipo: 'mouse', botao }
+let pttApertado = false;
+let capturaPendente = null;
+function ligarUio() {
+  if (!uio) return false;
+  if (uioLigado) return true;
+  try {
+    uio.on('keydown', (e) => {
+      if (capturaPendente) { const r = capturaPendente; capturaPendente = null; return r({ tipo: 'tecla', codigo: e.keycode }); }
+      if (pttAlvo?.tipo === 'tecla' && e.keycode === pttAlvo.codigo && !pttApertado) { pttApertado = true; enviarPagina('ptt', true); }
+    });
+    uio.on('keyup', (e) => {
+      if (pttAlvo?.tipo === 'tecla' && e.keycode === pttAlvo.codigo && pttApertado) { pttApertado = false; enviarPagina('ptt', false); }
+    });
+    uio.on('mousedown', (e) => {
+      if (e.button === 1 || e.button === 2) return; // clique esquerdo e direito nunca
+      if (capturaPendente) { const r = capturaPendente; capturaPendente = null; return r({ tipo: 'mouse', botao: e.button }); }
+      if (pttAlvo?.tipo === 'mouse' && e.button === pttAlvo.botao && !pttApertado) { pttApertado = true; enviarPagina('ptt', true); }
+    });
+    uio.on('mouseup', (e) => {
+      if (pttAlvo?.tipo === 'mouse' && e.button === pttAlvo.botao && pttApertado) { pttApertado = false; enviarPagina('ptt', false); }
+    });
+    uio.start();
+    uioLigado = true;
+  } catch (e) {
+    console.error('uiohook:', e);
+    uio = null;
+  }
+  return uioLigado;
+}
+ipcMain.handle('ptt:capturar', (e) => new Promise((resolve) => {
+  if (!daJanela(e) || !ligarUio()) return resolve(null);
+  capturaPendente?.(null);
+  capturaPendente = resolve;
+  setTimeout(() => { if (capturaPendente === resolve) { capturaPendente = null; resolve(null); } }, 20000);
+}));
+ipcMain.on('ptt:cancelar', (e) => { if (daJanela(e) && capturaPendente) { capturaPendente(null); capturaPendente = null; } });
+ipcMain.handle('ptt:definir', (e, alvo) => {
+  if (!daJanela(e)) return false;
+  pttApertado = false;
+  const ok = alvo && ((alvo.tipo === 'tecla' && Number.isInteger(alvo.codigo)) || (alvo.tipo === 'mouse' && [3, 4, 5].includes(alvo.botao)));
+  pttAlvo = ok ? { tipo: alvo.tipo, codigo: alvo.codigo, botao: alvo.botao } : null;
+  return pttAlvo ? ligarUio() : false;
+});
+
+// ---- jogo aberto agora
+let jogoAtual = null;
+let pararJogos = null;
+ipcMain.on('jogo:ativar', (e) => {
+  if (!daJanela(e)) return;
+  if (!pararJogos) pararJogos = iniciarDeteccao((jogo) => { jogoAtual = jogo; enviarPagina('jogo', jogo); });
+  else enviarPagina('jogo', jogoAtual);
+});
+
+// ---- notificação simples (ex: clipe salvo com o jogo na frente)
+ipcMain.on('aviso', (e, titulo, corpo) => {
+  if (!daJanela(e) || !Notification.isSupported()) return;
+  const n = new Notification({ title: String(titulo).slice(0, 80), body: String(corpo || '').slice(0, 200), icon: ICONE, silent: true });
+  n.on('click', mostrar);
+  n.show();
+});
+
 // ---------------------------------------------------------------- atualização do programa
 function configurarAtualizacao() {
   if (!app.isPackaged) return;
@@ -192,9 +270,14 @@ app.whenReady().then(() => {
   // atalhos que funcionam mesmo com um jogo em primeiro plano
   globalShortcut.register('CommandOrControl+Shift+M', () => executar('alternarMudo'));
   globalShortcut.register('CommandOrControl+Shift+D', () => executar('alternarSurdo'));
+  globalShortcut.register('CommandOrControl+Shift+X', () => enviarPagina('clipe'));
   configurarAtualizacao();
 });
 
 app.on('before-quit', () => { saindo = true; });
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  pararJogos?.();
+  if (uioLigado) { try { uio.stop(); } catch { /* ok */ } }
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin' && saindo) app.quit(); });

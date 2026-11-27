@@ -4,12 +4,27 @@ Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento 
 
 - **Contas:** cada pessoa cria a sua com usuário e senha. Só entra quem tem o código de convite.
 - **Perfil:** foto, nome de exibição e cor. Dá pra trocar a senha e sair da conta.
-- **Chat:** histórico salvo e imagens (botão `+`, Ctrl+V ou arrastar). Clicar numa imagem abre um visor dentro do app, com zoom pela roda do mouse e dá pra arrastar. Dá pra **responder** mensagens (passe o mouse ou clique com o botão direito) e apagar as próprias. Tem `**negrito**`, `*itálico*`, `` `código` `` e links.
+- **Chat:** histórico salvo. Clicar numa imagem abre um visor dentro do app, com zoom pela roda do mouse e dá pra arrastar. Passe o mouse numa mensagem (ou clique com o botão direito) pra **responder**, **reagir com emoji**, **editar** (ou seta pra cima com a caixa vazia), **fixar** e apagar. Tem `**negrito**`, `*itálico*`, `~~riscado~~`, `||spoiler||`, `` `código` ``, blocos ```` ``` ```` e links.
+- **Menções e não lidas:** `@nome` (o app sugere enquanto você digita) e `@todos`. Quem é mencionado ou respondido recebe som e notificação mesmo com o canal silenciado, e vê um contador vermelho no canal. Canais com mensagem nova ficam em negrito, e isso fica salvo no servidor (vale em qualquer aparelho). Botão direito num canal: **Silenciar canal** ou **Marcar como lido**.
+- **Busca:** campo "Buscar" no topo procura em todas as mensagens, inclusive as antigas. Filtros: `de:usuario`, `em:canal`, `tem:imagem`, `tem:arquivo`, `tem:link`, `tem:video`, `tem:audio`, `tem:enquete`. Clicar num resultado pula pra mensagem.
+- **Fixadas:** o alfinete no topo mostra as mensagens fixadas do canal (IP de servidor, senha do Wi-Fi, combinados).
+- **Histórico longo:** o app abre com as 150 últimas mensagens e carrega as anteriores ao rolar pra cima. O servidor guarda as últimas 3000 por canal.
+- **Arquivos:** qualquer tipo, até 50 MB (botão `+`, Ctrl+V ou arrastar). Vídeos e áudios tocam no chat; o resto aparece com botão de baixar. Arquivos nunca abrem como página do site (proteção contra arquivo malicioso).
+- **Mensagem de voz:** segure o microfone ao lado da caixa de texto, fale e solte. Arrastar o mouse pra longe cancela.
+- **Prévia de links:** links do YouTube viram miniatura com player; sites mostram título, descrição e imagem. O servidor nunca acessa endereços internos da VM pra gerar prévia.
+- **Mensagens diretas:** botão direito numa pessoa → "Mandar mensagem direta". Só vocês dois veem.
+- **Enquetes:** botão `+` → "Criar enquete", ou `/enquete Pergunta? | opção 1 | opção 2`. Escolha única ou várias.
+- **Eventos e lembretes:** botão `+` → "Marcar evento", ou direto no chat: `/lembrar 21h ranked`, `/lembrar amanhã 20h filme`, `/lembrar sexta 19h churrasco`, `/lembrar em 30 min pizza`. Quem vai clica em "Eu vou", e na hora o bot avisa todo mundo do canal com som e notificação.
 - **Status:** online, ausente, não perturbe e invisível, mais uma frase personalizada. Clique no seu nome, no canto de baixo. O app marca ausente sozinho depois de 10 minutos parado (menos durante call). No "não perturbe" ficam sem som e sem notificação as mensagens novas.
 - **Volume por pessoa:** botão direito em alguém mostra o volume dessa pessoa (0 a 200%) e a opção **Silenciar (só pra você)**.
 - **Supressão de ruído ajustável:** nas configurações, "Cortar sons entre as falas" vai de 0 a 100 e tem modo automático. A opção "Ignorar cliques de teclado e mouse" barra o som do teclado entre as falas; enquanto a pessoa fala e digita ao mesmo tempo, um pouco do clique ainda passa. Use "Testar microfone" pra ajustar: a barra fica verde quando o som passa.
 - **Administração:** a primeira conta criada vira administradora. Quem é admin pode banir e desbanir pessoas, dar ou tirar o cargo de admin, apagar qualquer mensagem e gerar outro código de convite, tudo em Configurações → Administração (ou no botão direito numa pessoa).
 - **Voz:** mudo, ensurdecer, volume de cada pessoa e destaque em quem está falando.
+- **Aperte para falar:** em Configurações → Voz, escolha "Aperte para falar" e a tecla (ou um botão lateral do mouse). No app de Windows funciona com o jogo na frente; no navegador, só com o Resencord na tela.
+- **Chat da sala:** cada sala de voz tem o próprio chat, que abre do lado da call (botão de balão). Fica salvo como um canal normal.
+- **Soundboard:** botão de nota musical na call. Vem com 8 sons e qualquer um pode adicionar os seus (MP3/OGG/WAV de até 2 MB e 20 s). Todo mundo da sala ouve; quem você silenciou não toca som pra você. O volume dos sons é separado.
+- **Assistir junto:** botão de tela com play na call. Cole um link do YouTube e todo mundo da sala vê o mesmo vídeo no mesmo ponto. Qualquer um pode pausar, pular ou trocar, e o volume é de cada um. Quem entra depois cai no ponto certo.
+- **Clipes:** com alguém transmitindo a tela, o app guarda os últimos segundos. O botão de tesoura (ou **Ctrl+Shift+X** no app de Windows) salva pelo menos os últimos 30 segundos, com o som da call. Dá pra ver, baixar ou mandar no chat. No app vem ligado; no navegador, ligue em Configurações → Voz.
 - **Dispositivos de áudio:** dá pra escolher o microfone e a saída (fone ou caixa de som) e trocar no meio da call. Tem medidor pra testar o microfone e botão pra testar o som. Atalho: botão direito no ícone do microfone ou do fone.
 - **Tela:** até 1080p/60fps, com áudio, e tela cheia.
 - **Atualização automática:** você manda a versão nova pro GitHub e em até 3 minutos ela está no ar pra todo mundo. O navegador de cada pessoa recarrega sozinho. Quem estiver em call recebe o aviso e é atualizado quando sair, sem cair da call.
@@ -24,7 +39,8 @@ Além do site, tem um app de Windows com instalador: **[Resencord-Setup.exe](htt
 O app abre o mesmo Resencord numa janela própria, então o chat e a call atualizam sozinhos junto com o servidor. Além disso, ele tem:
 - **Escolher a tela:** uma janela própria pra escolher a tela ou a janela a transmitir, com miniaturas.
 - **Som do PC na transmissão:** dá pra mandar o som do jogo ou do filme junto. Se alguém ouvir eco da própria voz, desmarque a opção.
-- **Atalhos dentro do jogo:** **Ctrl+Shift+M** (silenciar) e **Ctrl+Shift+D** (ensurdecer) funcionam mesmo com o jogo em primeiro plano.
+- **Atalhos dentro do jogo:** **Ctrl+Shift+M** (silenciar), **Ctrl+Shift+D** (ensurdecer) e **Ctrl+Shift+X** (salvar clipe) funcionam mesmo com o jogo em primeiro plano. A tecla do aperte-para-falar também.
+- **Jogando agora:** o app vê qual jogo está aberto e mostra "Jogando X" embaixo do seu nome. Reconhece jogos da Steam, Epic, Riot, Xbox, EA, Ubisoft e GOG, além de uma lista de jogos populares. Dá pra desligar em Configurações → Voz.
 - **Bandeja do sistema:** fechar a janela deixa o app rodando perto do relógio. Pelo menu de lá dá pra marcar "Iniciar com o Windows".
 - **Notificações:** aviso de mensagem nova, e o ícone pisca na barra de tarefas.
 - **Call sem engasgo:** a call e a transmissão continuam lisas com a janela minimizada.
@@ -101,11 +117,17 @@ sudo resencord-admin --resetar-senha USUARIO NOVA_SENHA
 sudo resencord-admin --tornar-admin USUARIO     # dar cargo de admin pela VM
 sudo resencord-admin --desbanir USUARIO
 sudo resencord-admin --apagar-conta USUARIO
+sudo resencord-admin --backup                   # backup agora
+sudo resencord-admin --restaurar ARQUIVO.json.gz  # voltar um backup
 sudo nano /etc/resencord.env              # nome, canais, código de convite
 sudo systemctl restart resencord          # depois de mudar o .env
 ```
 
-Os dados (contas, mensagens e imagens) ficam em `/var/lib/resencord`. Pra fazer backup, copie essa pasta.
+Os dados (contas, mensagens e arquivos) ficam em `/var/lib/resencord`.
+
+**Backup:** todo dia o servidor salva mensagens, contas e configurações em `/var/lib/resencord/backups` e guarda os últimos 14 dias. Quem é admin também pode clicar em **Baixar backup** (Configurações → Administração) e guardar uma cópia no PC. Pra voltar um backup: `sudo resencord-admin --restaurar /var/lib/resencord/backups/resencord-AAAA-MM-DD.json.gz` (os dados de antes ficam guardados numa pasta ao lado). Os arquivos enviados (fotos, vídeos) não entram no backup diário; pra eles, copie a pasta `uploads`.
+
+Pra guardar o backup também fora da VM, crie um bucket no Object Storage da Oracle com um link pré-autenticado de escrita e coloque em `BACKUP_URL` no `/etc/resencord.env`.
 
 ---
 
@@ -128,10 +150,13 @@ Pra liberar pros amigos sem servidor, use o túnel grátis da Cloudflare: `cloud
 | `TURN_URL`, `TURN_USUARIO`, `TURN_SENHA` | Servidor TURN (o instalador configura) | — |
 | `PORT`, `HOST` | Porta e endereço | `3000`, todos |
 | `DATA_DIR` | Onde ficam contas, mensagens e imagens | `./data` |
+| `BACKUP_URL` | Link com permissão de escrita (ex: link pré-autenticado de um bucket da Oracle, terminando em `/o/`) pra mandar o backup diário pra fora da VM | (vazio) |
+| `PREVIAS` | `0` desliga as prévias de links | ligado |
 
 ## Limites (é feito pra turma pequena)
 
 - Na call, cada pessoa manda o áudio (e a tela) direto pra cada uma das outras. Funciona bem com **até umas 6 a 8 pessoas por sala**. Quem compartilha em 1080p precisa de uns 4 Mbps de upload **por pessoa assistindo**. Se travar, use 720p.
 - Áudio da tela: no Chrome/Edge, marque "Compartilhar áudio" na hora de escolher a tela.
 - Celular: chat e call funcionam, mas os navegadores de celular não deixam compartilhar a tela.
-- O histórico guarda as últimas 1000 mensagens por canal.
+- O histórico guarda as últimas 3000 mensagens por canal.
+- Assistir junto usa o player do YouTube; vídeos em que o dono bloqueou a reprodução fora do YouTube não tocam.
