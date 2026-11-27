@@ -27,6 +27,11 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npx electron-builder --win --publish never
+      - name: Conferir o módulo do aperte-para-falar
+        shell: bash
+        run: |
+          find dist/win-unpacked/resources -name "*.node" -path "*uiohook*"
+          ELECTRON_RUN_AS_NODE=1 ./dist/win-unpacked/Resencord.exe -e "const m = require('./dist/win-unpacked/resources/app.asar.unpacked/node_modules/uiohook-napi'); if (typeof m.uIOhook.start !== 'function') process.exit(1); console.log('uiohook carregou no Electron do app')"
       - name: Publicar na página de Releases
         shell: bash
         env:
