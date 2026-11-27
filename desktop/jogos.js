@@ -9,7 +9,7 @@ const { spawn } = require('child_process');
 
 const CONHECIDOS = {
   'valorant-win64-shipping': 'VALORANT', cs2: 'Counter-Strike 2', csgo: 'Counter-Strike: Global Offensive',
-  'league of legends': 'League of Legends', 'fortniteclient-win64-shipping': 'Fortnite', robloxplayerbeta: 'Roblox',
+  'league of legends': 'League of Legends', leagueclientux: 'League of Legends', leagueclient: 'League of Legends', 'fortniteclient-win64-shipping': 'Fortnite', robloxplayerbeta: 'Roblox',
   'minecraft.windows': 'Minecraft', gta5: 'GTA V', gta5_enhanced: 'GTA V', 'fivem': 'FiveM (GTA RP)', fivem_gtaprocess: 'FiveM (GTA RP)',
   rocketleague: 'Rocket League', dota2: 'Dota 2', r5apex: 'Apex Legends', r5apex_dx12: 'Apex Legends', overwatch: 'Overwatch 2',
   rainbowsix: 'Rainbow Six Siege', rainbowsix_vulkan: 'Rainbow Six Siege', rainbowsix_be: 'Rainbow Six Siege', tslgame: 'PUBG: Battlegrounds',
@@ -48,7 +48,13 @@ const PROGRAMAS_IGNORADOS = /crash|unitycrashhandler|easyanticheat|eac_launcher|
 const SCRIPT = `
 $ErrorActionPreference = 'SilentlyContinue'
 while ($true) {
-  $l = Get-Process | Where-Object { $_.Path } | ForEach-Object { $_.ProcessName + '|' + $_.Path }
+  $l = Get-Process | ForEach-Object {
+    $j = [int]($_.MainWindowHandle -ne 0)
+    if ($_.Path -or $j) {
+      $t = 0; try { $t = $_.StartTime.Ticks } catch {}
+      $_.ProcessName + '|' + $_.Path + '|' + $j + '|' + $t
+    }
+  }
   [Console]::Out.WriteLine(($l -join [char]10))
   [Console]::Out.WriteLine('###FIM###')
   [Console]::Out.Flush()
@@ -59,22 +65,30 @@ function bonito(nome) {
   return nome.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64);
 }
 
-function identificar(linhas) {
-  let porPasta = null;
-  for (const linha of linhas) {
-    const i = linha.indexOf('|');
-    if (i < 0) continue;
-    const proc = linha.slice(0, i).trim().toLowerCase();
-    const caminho = linha.slice(i + 1).trim();
-    if (CONHECIDOS[proc]) return CONHECIDOS[proc];
-    if (proc === 'javaw' && /minecraft/i.test(caminho)) return 'Minecraft';
-    if (porPasta || PROGRAMAS_IGNORADOS.test(proc)) continue;
-    for (const re of BIBLIOTECAS) {
-      const m = re.exec(caminho);
-      if (m && !PASTAS_IGNORADAS.test(m[1].trim())) { porPasta = bonito(m[1]); break; }
-    }
+// cada linha: nome|caminho|tem janela (1/0)|horário em que abriu
+// Só conta jogo com janela aberta (o Roblox, por exemplo, às vezes fica rodando escondido depois de fechar).
+// Com mais de um jogo aberto, vale o que foi aberto por último.
+function nomeDoJogo(proc, caminho) {
+  if (CONHECIDOS[proc]) return CONHECIDOS[proc];
+  if (proc === 'javaw' && /minecraft/i.test(caminho)) return 'Minecraft';
+  if (PROGRAMAS_IGNORADOS.test(proc)) return null;
+  for (const re of BIBLIOTECAS) {
+    const m = re.exec(caminho);
+    if (m && !PASTAS_IGNORADAS.test(m[1].trim())) return bonito(m[1]);
   }
-  return porPasta;
+  return null;
+}
+function identificar(linhas) {
+  let melhor = null;
+  for (const linha of linhas) {
+    const [nome = '', caminho = '', janela = '0', inicio = '0'] = linha.split('|');
+    if (janela.trim() !== '1') continue;
+    const jogo = nomeDoJogo(nome.trim().toLowerCase(), caminho.trim());
+    if (!jogo) continue;
+    const quando = Number(inicio) || 0;
+    if (!melhor || quando > melhor.quando) melhor = { jogo, quando };
+  }
+  return melhor ? melhor.jogo : null;
 }
 
 function iniciarDeteccao(aoMudar) {
