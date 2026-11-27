@@ -27,7 +27,7 @@ Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento 
 - **Clipes:** com alguém transmitindo a tela, o app guarda os últimos segundos. O botão de tesoura (ou **Ctrl+Shift+X** no app de Windows) salva pelo menos os últimos 30 segundos, com o som da call. Dá pra ver, baixar ou mandar no chat. No app vem ligado; no navegador, ligue em Configurações → Voz.
 - **Dispositivos de áudio:** dá pra escolher o microfone e a saída (fone ou caixa de som) e trocar no meio da call. Tem medidor pra testar o microfone e botão pra testar o som. Atalho: botão direito no ícone do microfone ou do fone.
 - **Tela:** até 1080p/60fps, com áudio, e tela cheia.
-- **Atualização automática:** você manda a versão nova pro GitHub e em até 3 minutos ela está no ar pra todo mundo. O navegador de cada pessoa recarrega sozinho. Quem estiver em call recebe o aviso e é atualizado quando sair, sem cair da call.
+- **Atualização automática:** você manda a versão nova pro GitHub e em até 3 minutos ela está no ar pra todo mundo. O app de cada pessoa recarrega sozinho na hora. Quem estiver em call cai por alguns segundos e volta sozinho pra mesma sala. (Pra esperar a call acabar antes de atualizar, coloque `ESPERAR_CALL=1` no `/etc/resencord.env`.)
 - **Instala como app:** no Chrome/Edge, use o ícone "Instalar" na barra de endereço. No Android, "Adicionar à tela inicial". No iPhone, Compartilhar → "Adicionar à Tela de Início".
 
 O servidor não usa nenhuma biblioteca externa: só precisa do Node.js 18 ou mais novo.

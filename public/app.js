@@ -345,6 +345,7 @@ function tratar(m) {
       if (rascunhoMsg && !inMsg.value) { inMsg.value = rascunhoMsg; ajustarAltura(); }
       sessionStorage.removeItem('rascunho');
       if (!reconexao && matchMedia('(min-width: 701px)').matches) $('#in-msg').focus();
+      if (!reconexao) voltarPraCall();
       break;
     }
     case 'msg': {
@@ -443,16 +444,29 @@ function notificar(msg) {
 if (NO_APP && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
 
 // ------------------------------------------------------------------ atualização automática
-// Retorna true se a página vai recarregar agora.
+// Versão nova no servidor: recarrega na hora, mesmo em call. Quem estava numa sala volta pra ela sozinho.
 function novaVersao() {
-  if (!voz.canal) { recarregar(); return true; }
-  estado.atualizarAoSairDaCall = true;
-  $('#banner-versao').hidden = false;
-  return false;
+  recarregar();
+  return true;
 }
 function recarregar() {
   if (inMsg.value.trim()) sessionStorage.setItem('rascunho', inMsg.value);
+  if (voz.canal) {
+    sessionStorage.setItem('voltarCall', JSON.stringify({ canal: voz.canal, vista: estado.vista, mudo: voz.mudo, surdo: voz.surdo, chat: estado.chatNaCall }));
+  }
   location.reload();
+}
+async function voltarPraCall() {
+  let v = null;
+  try { v = JSON.parse(sessionStorage.getItem('voltarCall')); } catch { /* nada */ }
+  sessionStorage.removeItem('voltarCall');
+  if (!v || !estado.canais.voz.some((c) => c.id === v.canal) || voz.canal) return;
+  voz.mudo = !!v.mudo;
+  voz.surdo = !!v.surdo;
+  await entrarVoz(v.canal);
+  if (v.chat) alternarChatCall(true);
+  if (v.vista !== 'voz') mostrarVista('chat');
+  aviso(voz.ctx?.state === 'suspended' ? 'O app foi atualizado e você voltou pra call. Clique em qualquer lugar pra voltar a ouvir.' : 'O app foi atualizado e você voltou pra call.', 6000);
 }
 $('#btn-atualizar-agora').addEventListener('click', () => { if (voz.canal) sairVoz(true); recarregar(); });
 

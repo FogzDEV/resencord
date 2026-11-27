@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           find dist/win-unpacked/resources -name "*.node" -path "*uiohook*"
-          ELECTRON_RUN_AS_NODE=1 ./dist/win-unpacked/Resencord.exe -e "const m = require('./dist/win-unpacked/resources/app.asar.unpacked/node_modules/uiohook-napi'); if (typeof m.uIOhook.start !== 'function') process.exit(1); console.log('uiohook carregou no Electron do app')"
+          ELECTRON_RUN_AS_NODE=1 ./dist/win-unpacked/Resencord.exe -e "const m = require(require('path').resolve('dist/win-unpacked/resources/app.asar/node_modules/uiohook-napi')); if (typeof m.uIOhook.start !== 'function') process.exit(1); console.log('uiohook carregou no Electron do app')"
       - name: Publicar na página de Releases
         shell: bash
         env:

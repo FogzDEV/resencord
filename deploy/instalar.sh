@@ -179,8 +179,8 @@ EOF
 # atualizador automático: confere o GitHub a cada 3 minutos
 cat > /usr/local/bin/resencord-atualizar <<'EOF'
 #!/usr/bin/env bash
-# Baixa a versão nova do GitHub e reinicia o app. Se tiver gente em call, espera a call acabar
-# (no máximo 3 horas). Use "sudo resencord-atualizar --agora" pra forçar.
+# Baixa a versão nova do GitHub e reinicia o app. Os apps recarregam e voltam sozinhos pra call.
+# (Com ESPERAR_CALL=1 no /etc/resencord.env, espera a call acabar, no máximo 3 horas; --agora força.)
 set -euo pipefail
 # shellcheck disable=SC1091
 . /etc/resencord.env

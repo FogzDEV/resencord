@@ -20,6 +20,7 @@
  *   BACKUP_URL      (opcional) endereço com permissão de escrita (ex: link pré-autenticado de um bucket
  *                   do Oracle Object Storage terminando em /o/) pra mandar o backup diário pra fora da VM
  *   PREVIAS         "0" desliga as prévias de links
+ *   ESPERAR_CALL    "1" faz o atualizador esperar a call acabar (padrão: atualiza na hora e todo mundo volta sozinho pra call)
  *
  * Comandos de administração (rode com o servidor PARADO):
  *   node server.js --listar-contas
@@ -1298,7 +1299,10 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && p === '/status') {
     const local = /^(::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];
     if (!local) { res.writeHead(404); return res.end(); }
-    return json(res, 200, { versao: VERSAO, online: online().length, emVoz: [...conectados.values()].filter((c) => c.voz).length });
+    // o atualizador só espera a call acabar se ESPERAR_CALL=1; por padrão atualiza na hora
+    // (os apps recarregam e voltam sozinhos pra mesma sala)
+    const emVoz = [...conectados.values()].filter((c) => c.voz).length;
+    return json(res, 200, { versao: VERSAO, online: online().length, emVoz: process.env.ESPERAR_CALL === '1' ? emVoz : 0, pessoasEmCall: emVoz });
   }
   if (req.method === 'POST' && p.startsWith('/api/')) {
     return api(req, res, p).catch((e) => { console.error(e); if (!res.headersSent) json(res, 500, { erro: 'Erro no servidor.' }); });
