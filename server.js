@@ -21,6 +21,9 @@
  *                   do Oracle Object Storage terminando em /o/) pra mandar o backup diário pra fora da VM
  *   PREVIAS         "0" desliga as prévias de links
  *   ESPERAR_CALL    "1" faz o atualizador esperar a call acabar (padrão: atualiza na hora e todo mundo volta sozinho pra call)
+ *   KLIPY_KEY       (opcional) chave da API de GIFs da KLIPY (grátis em klipy.com/developers). Também dá pra colar
+ *                   em Configurações → Administração → GIFs, sem mexer no servidor.
+ *   GIPHY_KEY       (opcional) chave da API do GIPHY, alternativa à KLIPY
  *
  * Comandos de administração (rode com o servidor PARADO):
  *   node server.js --listar-contas
@@ -149,7 +152,9 @@ const arqConfig = arquivoJSON('config.json', {});
 const arqLidas = arquivoJSON('lidas.json', {});
 const arqSons = arquivoJSON('sons.json', { lista: [] });
 const arqLembretes = arquivoJSON('lembretes.json', { lista: [] });
-const TODOS_ARQUIVOS = [arqMensagens, arqContas, arqSessoes, arqConfig, arqLidas, arqSons, arqLembretes];
+// chaves de API coladas pelo admin (ex: GIFs). Ficam só na VM: NÃO entram no backup baixável
+const arqSegredos = arquivoJSON('segredos.json', {});
+const TODOS_ARQUIVOS = [arqMensagens, arqContas, arqSessoes, arqConfig, arqLidas, arqSons, arqLembretes, arqSegredos];
 const ARQUIVOS_BACKUP = [arqMensagens, arqContas, arqConfig, arqLidas, arqSons, arqLembretes];
 const mensagens = arqMensagens.dados;
 const contas = arqContas.dados.contas;
@@ -219,6 +224,9 @@ const STATUS = ['online', 'ausente', 'ocupado', 'invisivel'];
 const perfilPublico = (c) => ({
   id: c.id, usuario: c.usuario, nome: c.nome, cor: c.cor, avatar: c.avatar || null,
   admin: !!c.admin, banida: !!c.banida, statusTexto: c.statusTexto || '',
+  // perfil completo (cartão estilo Discord)
+  bio: c.bio || '', pronomes: c.pronomes || '', banner: c.banner || null, bannerCor: c.bannerCor || null,
+  tema: Array.isArray(c.tema) ? c.tema : null, criado: c.criado || null,
 });
 const todosPerfis = () => Object.values(contas).map(perfilPublico);
 const chaveSessao = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -442,6 +450,236 @@ function validarArquivo(a) {
   if (Number.isFinite(d) && d > 0 && d < 7200) res.duracao = Math.round(d * 10) / 10;
   return res;
 }
+// GIF de fora (KLIPY/GIPHY): só endereços https desses sites
+const HOSTS_GIF = [/(^|\.)klipy\.(com|co)$/i, /(^|\.)giphy\.com$/i];
+function urlGifOk(u) {
+  if (typeof u !== 'string' || u.length > 600) return false;
+  try { const x = new URL(u); return x.protocol === 'https:' && !x.username && !x.port && HOSTS_GIF.some((r) => r.test(x.hostname)); } catch { return false; }
+}
+function validarGif(g) {
+  if (!g || typeof g !== 'object' || !urlGifOk(g.url)) return null;
+  const w = Math.round(Number(g.w)) || 0;
+  const h = Math.round(Number(g.h)) || 0;
+  const res = { url: g.url, w: Math.max(0, Math.min(w, 4000)), h: Math.max(0, Math.min(h, 4000)), titulo: str(g.titulo, 100).trim() };
+  if (urlGifOk(g.previa)) res.previa = g.previa;
+  if (urlGifOk(g.mp4) && /\.mp4(\?|$)/i.test(g.mp4)) res.mp4 = g.mp4;
+  return res;
+}
+// provedor de GIFs: chave colada no painel de admin vale mais que a do /etc/resencord.env
+function provedorGif() {
+  const seg = arqSegredos.dados.gif;
+  if (seg && seg.chave && (seg.provedor === 'klipy' || seg.provedor === 'giphy')) return seg;
+  if (process.env.KLIPY_KEY) return { provedor: 'klipy', chave: process.env.KLIPY_KEY };
+  if (process.env.GIPHY_KEY) return { provedor: 'giphy', chave: process.env.GIPHY_KEY };
+  return null;
+}
+function pegarJSON(url, ms = 7000) {
+  return new Promise((ok, erro) => {
+    const req = https.get(url, { timeout: ms, headers: { 'User-Agent': 'Resencord/1.0', Accept: 'application/json', 'Accept-Encoding': 'gzip' } }, (res) => {
+      const partes = [];
+      let total = 0;
+      const fluxo = String(res.headers['content-encoding'] || '').includes('gzip') ? res.pipe(zlib.createGunzip()) : res;
+      fluxo.on('data', (d) => { total += d.length; if (total > 3 * 1024 * 1024) { req.destroy(); erro(new Error('grande')); } else partes.push(d); });
+      fluxo.on('end', () => {
+        let corpo = null;
+        try { corpo = JSON.parse(Buffer.concat(partes).toString('utf8')); } catch { /* não é JSON */ }
+        if (res.statusCode !== 200) return erro(Object.assign(new Error('HTTP ' + res.statusCode), { status: res.statusCode, corpo }));
+        if (!corpo) return erro(new Error('resposta inválida'));
+        ok(corpo);
+      });
+      fluxo.on('error', erro);
+    });
+    req.on('timeout', () => req.destroy(new Error('tempo esgotado')));
+    req.on('error', erro);
+  });
+}
+// tamanho preferido de cada formato da KLIPY (o "sm" é leve pra grade; o "md"/"hd" vai no chat)
+function arquivoKlipy(file, tamanhos, formato) {
+  for (const t of tamanhos) {
+    const f = file?.[t]?.[formato];
+    if (f && f.url) return { url: f.url, w: f.width || f.w || 0, h: f.height || f.h || 0 };
+  }
+  return null;
+}
+function normalizarKlipy(corpo) {
+  const d = corpo?.data;
+  const itens = Array.isArray(d?.data) ? d.data : Array.isArray(d) ? d : Array.isArray(corpo?.results) ? corpo.results : [];
+  const lista = [];
+  for (const it of itens) {
+    if (it.type && it.type !== 'gif') continue; // anúncios e outros tipos ficam de fora
+    const file = it.file || it.files || {};
+    const grande = arquivoKlipy(file, ['md', 'hd', 'sm'], 'gif') || arquivoKlipy(file, ['md', 'hd', 'sm'], 'webp');
+    const pequena = arquivoKlipy(file, ['sm', 'xs', 'md'], 'webp') || arquivoKlipy(file, ['sm', 'xs', 'md'], 'gif') || grande;
+    const mp4 = arquivoKlipy(file, ['md', 'hd', 'sm'], 'mp4');
+    if (!grande || !urlGifOk(grande.url)) continue;
+    lista.push({ id: String(it.id || it.slug || grande.url).slice(0, 80), titulo: str(it.title || '', 100), url: grande.url, previa: pequena && urlGifOk(pequena.url) ? pequena.url : grande.url, mp4: mp4 && urlGifOk(mp4.url) ? mp4.url : null, w: grande.w || pequena?.w || 0, h: grande.h || pequena?.h || 0 });
+  }
+  return { lista, mais: !!(d && (d.has_next ?? (itens.length >= 24))) };
+}
+function normalizarGiphy(corpo) {
+  const lista = [];
+  for (const it of Array.isArray(corpo?.data) ? corpo.data : []) {
+    const im = it.images || {};
+    const grande = im.downsized_medium || im.fixed_height || im.original;
+    const pequena = im.fixed_width || im.fixed_width_downsampled || grande;
+    if (!grande?.url || !urlGifOk(grande.url)) continue;
+    const mp4 = im.fixed_height?.mp4 || im.original?.mp4;
+    lista.push({ id: String(it.id).slice(0, 80), titulo: str(it.title || '', 100), url: grande.url, previa: urlGifOk(pequena?.webp) ? pequena.webp : pequena.url, mp4: urlGifOk(mp4) ? mp4 : null, w: Number(grande.width) || 0, h: Number(grande.height) || 0 });
+  }
+  const pg = corpo?.pagination || {};
+  return { lista, mais: (pg.offset || 0) + (pg.count || 0) < (pg.total_count || 0) };
+}
+const cacheGif = new Map();
+const limiteGif = new Map(); // uid -> { n, ate }
+async function buscarGifs(conta, q, pagina) {
+  const prov = provedorGif();
+  if (!prov) return { erro: 'sem-chave' };
+  q = str(q, 60).trim();
+  pagina = Math.max(1, Math.min(20, Math.floor(Number(pagina)) || 1));
+  const chave = `${prov.provedor}|${q.toLowerCase()}|${pagina}`;
+  const c = cacheGif.get(chave);
+  if (c && Date.now() - c.t < 10 * 60e3) return c.r;
+  const lim = limiteGif.get(conta.id);
+  if (lim && lim.ate > Date.now() && lim.n >= 60) return { erro: 'limite' };
+  if (!lim || lim.ate < Date.now()) limiteGif.set(conta.id, { n: 1, ate: Date.now() + 60e3 }); else lim.n++;
+  const POR = 30;
+  const cliente = crypto.createHash('sha256').update('resencord-' + conta.id).digest('hex').slice(0, 32);
+  let url;
+  if (prov.provedor === 'klipy') {
+    const base = `https://api.klipy.com/api/v1/${encodeURIComponent(prov.chave)}/gifs/${q ? 'search' : 'trending'}`;
+    const ps = new URLSearchParams({ page: String(pagina), per_page: String(POR), customer_id: cliente, locale: 'pt_BR', content_filter: 'medium' });
+    if (q) ps.set('q', q);
+    url = `${base}?${ps}`;
+  } else {
+    const ps = new URLSearchParams({ api_key: prov.chave, limit: String(POR), offset: String((pagina - 1) * POR), rating: 'pg-13', lang: 'pt', random_id: cliente });
+    if (q) ps.set('q', q);
+    url = `https://api.giphy.com/v1/gifs/${q ? 'search' : 'trending'}?${ps}`;
+  }
+  try {
+    const corpo = await pegarJSON(url);
+    const r = prov.provedor === 'klipy' ? normalizarKlipy(corpo) : normalizarGiphy(corpo);
+    if (cacheGif.size > 300) cacheGif.delete(cacheGif.keys().next().value);
+    cacheGif.set(chave, { t: Date.now(), r });
+    return r;
+  } catch (e) {
+    console.error(`GIFs (${prov.provedor}):`, e.message);
+    return { erro: e.status === 401 || e.status === 403 ? 'chave-invalida' : 'falhou' };
+  }
+}
+
+// ---------------------------------------------------------------- monitor do servidor (painel de admin)
+const os = require('os');
+const { monitorEventLoopDelay } = require('perf_hooks');
+const atrasoLoop = monitorEventLoopDelay({ resolution: 20 });
+atrasoLoop.enable();
+const INICIO_PROCESSO = Date.now();
+const logs = [];
+for (const nivel of ['log', 'warn', 'error']) {
+  const original = console[nivel].bind(console);
+  console[nivel] = (...args) => {
+    original(...args);
+    const texto = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : (() => { try { return JSON.stringify(a); } catch { return String(a); } })())).join(' ');
+    logs.push({ ts: Date.now(), nivel, texto: texto.slice(0, 2000) });
+    if (logs.length > 400) logs.splice(0, logs.length - 400);
+  };
+}
+function lerProc(arquivo) { try { return fs.readFileSync(arquivo, 'utf8'); } catch { return ''; } }
+function memoria() {
+  const info = {};
+  for (const l of lerProc('/proc/meminfo').split('\n')) { const m = /^(\w+):\s+(\d+)/.exec(l); if (m) info[m[1]] = Number(m[2]) * 1024; }
+  const total = info.MemTotal || os.totalmem();
+  const livre = info.MemAvailable ?? os.freemem();
+  return { total, usada: total - livre, swapTotal: info.SwapTotal || 0, swapUsada: (info.SwapTotal || 0) - (info.SwapFree || 0) };
+}
+function bytesRede() {
+  let rx = 0;
+  let tx = 0;
+  for (const l of lerProc('/proc/net/dev').split('\n').slice(2)) {
+    const [nome, resto] = l.split(':');
+    if (!resto || /^\s*lo$/.test(nome)) continue;
+    const c = resto.trim().split(/\s+/).map(Number);
+    rx += c[0] || 0;
+    tx += c[8] || 0;
+  }
+  return { rx, tx };
+}
+const amostras = [];
+let cpuAntes = os.cpus().map((c) => c.times);
+let procAntes = process.cpuUsage();
+let redeAntes = { ...bytesRede(), t: Date.now() };
+function amostrar() {
+  const agora = os.cpus().map((c) => c.times);
+  let ocupado = 0;
+  let total = 0;
+  agora.forEach((t, i) => {
+    const a = cpuAntes[i] || t;
+    const tot = (t.user + t.nice + t.sys + t.idle + t.irq) - (a.user + a.nice + a.sys + a.idle + a.irq);
+    total += tot;
+    ocupado += tot - (t.idle - a.idle);
+  });
+  cpuAntes = agora;
+  const proc = process.cpuUsage(procAntes);
+  procAntes = process.cpuUsage();
+  const rede = { ...bytesRede(), t: Date.now() };
+  const dt = Math.max(0.5, (rede.t - redeAntes.t) / 1000);
+  const mem = memoria();
+  amostras.push({
+    t: Date.now(),
+    cpu: total ? Math.round((ocupado / total) * 1000) / 10 : 0,
+    cpuApp: Math.round(((proc.user + proc.system) / 1000 / (dt * 1000)) * 1000 / os.cpus().length) / 10,
+    mem: mem.usada,
+    rx: Math.max(0, (rede.rx - redeAntes.rx) / dt),
+    tx: Math.max(0, (rede.tx - redeAntes.tx) / dt),
+    // o histograma conta o próprio intervalo de medida (20 ms): o atraso de verdade é o que passa disso
+    loop: Math.max(0, Math.round((atrasoLoop.mean / 1e6 - 20) * 100) / 100),
+  });
+  redeAntes = rede;
+  atrasoLoop.reset();
+  if (amostras.length > 150) amostras.shift();
+}
+setInterval(amostrar, 2000).unref();
+let tamanhoDados = { t: 0 };
+function medirDados() {
+  if (Date.now() - tamanhoDados.t < 5 * 60e3) return;
+  const pasta = (dir, filtro = () => true) => {
+    let n = 0;
+    let bytes = 0;
+    try { for (const f of fs.readdirSync(dir)) { if (!filtro(f)) continue; try { const st = fs.statSync(path.join(dir, f)); if (st.isFile()) { n++; bytes += st.size; } } catch { /* sumiu */ } } } catch { /* sem pasta */ }
+    return { n, bytes };
+  };
+  tamanhoDados = { t: Date.now(), uploads: pasta(UPLOAD_DIR), backups: pasta(BACKUP_DIR), json: pasta(DATA_DIR, (f) => f.endsWith('.json')) };
+}
+function relatorioMonitor() {
+  medirDados();
+  const mem = memoria();
+  let disco = null;
+  try { const st = fs.statfsSync(DATA_DIR); disco = { total: st.blocks * st.bsize, livre: st.bavail * st.bsize }; } catch { /* Node antigo */ }
+  const pm = process.memoryUsage();
+  const salas = canais.voz.map((c) => {
+    const quem = [...conectados.values()].filter((x) => x.voz === c.id);
+    return { nome: c.nome, pessoas: quem.map((x) => contas[x.uid]?.nome || '?'), telas: quem.filter((x) => x.tela).length, assistindo: assistindo.has(c.id) };
+  });
+  let totalMsgs = 0;
+  let dms = 0;
+  for (const [id, arr] of Object.entries(mensagens)) { totalMsgs += arr.length; if (RE_DM.test(id)) dms++; }
+  const lista = Object.values(contas);
+  return {
+    agora: Date.now(),
+    sistema: { host: os.hostname(), so: `${os.type()} ${os.release()}`, arq: os.arch(), nucleos: os.cpus().length, modeloCpu: os.cpus()[0]?.model || '', uptime: os.uptime(), carga: os.loadavg(), mem, disco },
+    app: { versao: VERSAO, node: process.version, inicio: INICIO_PROCESSO, rss: pm.rss, heap: pm.heapUsed, heapTotal: pm.heapTotal, pid: process.pid },
+    uso: {
+      contas: lista.length, banidas: lista.filter((c) => c.banida).length, admins: lista.filter((c) => c.admin).length,
+      online: online().length, conexoes: conectados.size, sockets: conexoes.size, emVoz: [...conectados.values()].filter((x) => x.voz).length,
+      salas, mensagens: totalMsgs, dms, canais: canais.texto.length + canais.voz.length, sons: listaSons().length,
+      lembretes: arqLembretes.dados.lista.length, sessoes: Object.keys(sessoes).length,
+    },
+    dados: { ...tamanhoDados, ultimoBackup: arqConfig.dados.ultimoBackup || null, backupFora: !!process.env.BACKUP_URL },
+    config: { turn: !!process.env.TURN_URL, gifs: provedorGif()?.provedor || null, convite: !!convite(), previas: process.env.PREVIAS !== '0' },
+    amostras,
+    logs: logs.slice(-200),
+  };
+}
+
 function validarEnquete(e) {
   if (!e || typeof e !== 'object') return null;
   const pergunta = str(e.pergunta, 200).trim();
@@ -804,6 +1042,7 @@ function novaConexao(conn) {
         perfis: todosPerfis(), online: online(), voz: estadoVoz(), ice, agora: Date.now(),
         meuStatus: conta.status || 'online', convite: conta.admin ? convite() : undefined,
         lidas, sons: listaSons(),
+        gifs: !!provedorGif(), gifsFav: Array.isArray(conta.gifsFav) ? conta.gifsFav : [],
       });
       transmitir({ t: 'online', online: online() }, eu.cid);
       return;
@@ -832,8 +1071,10 @@ function novaConexao(conn) {
         const enquete = validarEnquete(m.enquete);
         const evento = validarEvento(m.evento, conta.id);
         if (m.evento && !evento) return responder({ t: 'aviso', msg: 'Escolha um horário no futuro (até 90 dias).' });
-        if (!texto && !imagem && !arquivo && !enquete && !evento) return;
+        const gif = validarGif(m.gif);
+        if (!texto && !imagem && !arquivo && !enquete && !evento && !gif) return;
         const msg = { id: novoId(), canal, uid: conta.id, autor: conta.nome, cor: conta.cor, texto, imagem, ts: Date.now() };
+        if (gif) msg.gif = gif;
         if (arquivo) msg.arquivo = arquivo;
         if (enquete) msg.enquete = enquete;
         if (evento) msg.evento = evento;
@@ -971,6 +1212,15 @@ function novaConexao(conn) {
         if (typeof m.cor === 'string' && RE_COR.test(m.cor)) conta.cor = m.cor;
         if (m.avatar === null) conta.avatar = null;
         else if (typeof m.avatar === 'string' && RE_UPLOAD.test(m.avatar)) conta.avatar = m.avatar;
+        // cartão do perfil: só muda o que veio no pedido
+        if (typeof m.bio === 'string') conta.bio = str(m.bio, 190).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+        if (typeof m.pronomes === 'string') conta.pronomes = str(m.pronomes, 40).replace(/[\x00-\x1f]/g, '').trim();
+        if (m.banner === null) conta.banner = null;
+        else if (typeof m.banner === 'string' && RE_UPLOAD.test(m.banner)) conta.banner = m.banner;
+        if (m.bannerCor === null) conta.bannerCor = null;
+        else if (typeof m.bannerCor === 'string' && RE_COR.test(m.bannerCor)) conta.bannerCor = m.bannerCor;
+        if (m.tema === null) conta.tema = null;
+        else if (Array.isArray(m.tema) && m.tema.length === 2 && m.tema.every((c) => typeof c === 'string' && RE_COR.test(c))) conta.tema = [m.tema[0], m.tema[1]];
         arqContas.salvar();
         transmitir({ t: 'perfil', perfil: perfilPublico(conta) });
         break;
@@ -987,6 +1237,16 @@ function novaConexao(conn) {
       case 'ausencia':
         if (eu.ausente !== !!m.ausente) { eu.ausente = !!m.ausente; avisarPresenca(); }
         break;
+      case 'gif-fav': {
+        const g = validarGif(m.gif);
+        if (!g) return;
+        const lista = (conta.gifsFav = (Array.isArray(conta.gifsFav) ? conta.gifsFav : []).filter((x) => x.url !== g.url));
+        if (m.fav) lista.unshift(g);
+        if (lista.length > 150) lista.length = 150;
+        arqContas.salvar();
+        for (const c of conectados.values()) if (c.uid === conta.id) c.conn.send(JSON.stringify({ t: 'gifs-fav', lista }));
+        break;
+      }
       case 'jogando': {
         const jogo = str(m.jogo, 64).replace(/[\x00-\x1f]/g, '').trim() || null;
         if (jogo !== eu.jogo) { eu.jogo = jogo; avisarPresenca(); }
@@ -1245,6 +1505,36 @@ async function api(req, res, p) {
     arqSessoes.salvar();
     derrubarSessoes(conta.id, token);
     return json(res, 200, { ok: true });
+  }
+  if (p === '/api/gifs') {
+    return json(res, 200, await buscarGifs(conta, corpo.q, corpo.pagina));
+  }
+  if (p === '/api/gif-chave') {
+    if (!conta.admin) return json(res, 403, { erro: 'Só administradores podem mudar isso.' });
+    const provedor = corpo.provedor === 'giphy' ? 'giphy' : 'klipy';
+    const chave = str(corpo.chave, 200).trim();
+    if (!chave) { delete arqSegredos.dados.gif; arqSegredos.salvar(); }
+    else {
+      if (!/^[A-Za-z0-9_-]{8,200}$/.test(chave)) return json(res, 400, { erro: 'Essa chave não parece válida.' });
+      // testa antes de salvar
+      const antes = arqSegredos.dados.gif;
+      arqSegredos.dados.gif = { provedor, chave };
+      cacheGif.clear();
+      const teste = await buscarGifs({ id: conta.id + '-teste' }, '', 1);
+      if (teste.erro) {
+        if (antes) arqSegredos.dados.gif = antes; else delete arqSegredos.dados.gif;
+        return json(res, 400, { erro: teste.erro === 'chave-invalida' ? `A ${provedor === 'klipy' ? 'KLIPY' : 'GIPHY'} recusou essa chave.` : 'Não consegui falar com o serviço de GIFs agora. Tente de novo.' });
+      }
+      arqSegredos.salvar();
+    }
+    cacheGif.clear();
+    transmitir({ t: 'gifs-config', gifs: !!provedorGif() });
+    console.log(`GIFs: ${provedorGif() ? 'ativados (' + provedorGif().provedor + ')' : 'desativados'} por ${conta.usuario}`);
+    return json(res, 200, { ok: true, provedor: provedorGif()?.provedor || null });
+  }
+  if (p === '/api/monitor') {
+    if (!conta.admin) return json(res, 403, { erro: 'Só administradores podem ver o monitor.' });
+    return json(res, 200, relatorioMonitor());
   }
   if (p === '/api/backup') {
     if (!conta.admin) return json(res, 403, { erro: 'Só administradores podem baixar o backup.' });

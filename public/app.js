@@ -78,6 +78,7 @@ const cfg = {
   mic: localStorage.getItem('mic') || '',
   saida: localStorage.getItem('saida') || '',
   portao: Number(localStorage.getItem('portao') ?? 40),
+  supressao: Number(localStorage.getItem('supressao') ?? 60), // supressor espectral do Resencord (0 = desligado)
   portaoAuto: localStorage.getItem('portaoAuto') === '1',
   antiClique: localStorage.getItem('antiClique') !== '0',
   ruido: localStorage.getItem('ruido') !== '0',
@@ -86,6 +87,8 @@ const cfg = {
   modoEntrada: localStorage.getItem('modoEntrada') === 'ptt' ? 'ptt' : 'voz',
   teclaPTT: lerJSON('teclaPTT', null), // { code, nome, nativo }
   volSons: Number(localStorage.getItem('volSons') ?? 60) / 100,
+  volEfeitos: Number(localStorage.getItem('volEfeitos') ?? 70) / 100, // sons do app (entrar/sair, mensagem...)
+  somEnviar: localStorage.getItem('somEnviar') === '1',
   clipes: localStorage.getItem('clipes') ? localStorage.getItem('clipes') === '1' : !!window.resencordDesktop,
   mostrarJogo: localStorage.getItem('mostrarJogo') !== '0',
 };
@@ -365,7 +368,7 @@ function tratar(m) {
         const silenciado = canalSilenciado(msg.canal);
         if (imp || !silenciado) {
           if (!focado) { naoLidasTitulo++; atualizarTitulo(); }
-          if (estado.meuStatus !== 'ocupado' && (imp || !focado)) { som(imp ? 'mencao' : 'msg'); notificar(msg); }
+          if (estado.meuStatus !== 'ocupado' && (imp || !focado)) { som(ehDM(msg.canal) ? 'dm' : imp ? 'mencao' : 'msg'); notificar(msg); }
         }
       }
       renderCanais();
@@ -920,6 +923,7 @@ function enviarTexto() {
   if (!ws || ws.readyState !== 1) return aviso('Sem conexão com o servidor. Tentando reconectar…');
   if (texto.startsWith('/') && tratarComando(texto)) return;
   enviar({ t: 'msg', canal: estado.canalAtual, texto, resposta: estado.respondendo?.id });
+  if (cfg.somEnviar) som('enviada');
   limparCompositor();
 }
 function limparCompositor() {
@@ -1033,11 +1037,23 @@ async function iniciarTesteMic() {
   if (!stream.extra) { if (proprio) pararMic(stream); return aviso('Seu navegador não suporta o medidor.'); }
   testeMic = { stream, proprio };
   stream.extra.onNivel = desenharMedidor;
+  // "ouvir meu microfone": toca o som já filtrado no fone, pra comparar a supressão
+  if ($('#chk-ouvir-mic')?.checked) {
+    try {
+      const ctx = contexto();
+      const g = ctx.createGain();
+      g.gain.value = 1;
+      testeMic.retorno = ctx.createMediaStreamSource(stream);
+      testeMic.retorno.connect(g).connect(ctx.destination);
+      testeMic.ganhoRetorno = g;
+    } catch { /* sem retorno */ }
+  }
   $('#btn-testar-mic').textContent = 'Parar teste';
 }
 function pararTesteMic() {
   if (!testeMic) return;
   testeMic.stream.extra.onNivel = null;
+  try { testeMic.retorno?.disconnect(); testeMic.ganhoRetorno?.disconnect(); } catch { /* ok */ }
   if (testeMic.proprio) pararMic(testeMic.stream);
   testeMic = null;
   $('#medidor-nivel').style.width = '0';
@@ -1050,6 +1066,16 @@ function textoPortao() {
   if (!cfg.portao) return 'Desligado';
   const nivel = cfg.portao < 35 ? 'Leve' : cfg.portao < 70 ? 'Médio' : 'Forte';
   return `${nivel} (corta abaixo de ${Math.round(parametrosPortao().limiar)} dB)`;
+}
+function textoSupressao() {
+  if (!cfg.supressao) return 'desligada';
+  return cfg.supressao < 35 ? `leve (${cfg.supressao})` : cfg.supressao < 75 ? `média (${cfg.supressao})` : `forte (${cfg.supressao})`;
+}
+function salvarSupressao() {
+  localStorage.setItem('supressao', String(cfg.supressao));
+  $('#txt-supressao').textContent = textoSupressao();
+  aplicarPortao(voz.mic);
+  if (testeMic) aplicarPortao(testeMic.stream);
 }
 function salvarPortao() {
   localStorage.setItem('portao', String(cfg.portao));
@@ -1080,25 +1106,124 @@ async function testarSom() {
   setTimeout(() => ctx.close().catch(() => {}), 1200);
 }
 
-// ------------------------------------------------------------------ sons
-function som(tipo) {
+// ------------------------------------------------------------------ sons (efeitos do app)
+// Cada efeito é sintetizado uma vez (OfflineAudioContext) e fica guardado. Timbre de sino (vários
+// harmônicos que somem em tempos diferentes) + um pouco de reverberação, parecido com os do Discord.
+const SR_SFX = 48000;
+const sfxCache = new Map();
+function nota(ctx, saida, t, freq, dur, { vol = 0.25, tipo = 'sine', parciais = [[1, 1], [2, 0.35], [3, 0.12], [4.2, 0.06]], ataque = 0.004, ate = null } = {}) {
+  for (const [mult, amp] of parciais) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = tipo;
+    o.frequency.setValueAtTime(freq * mult, t);
+    if (ate) o.frequency.exponentialRampToValueAtTime(ate * mult, t + dur * 0.6);
+    const d = dur / Math.sqrt(mult); // harmônicos agudos somem antes
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol * amp, t + ataque);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g).connect(saida);
+    o.start(t);
+    o.stop(t + d + 0.02);
+  }
+}
+function varrida(ctx, saida, t, de, para, dur, vol) {
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(de, t);
+  o.frequency.exponentialRampToValueAtTime(para, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.3);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(saida);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+function sopro(ctx, saida, t, dur, de, para, vol) {
+  const n = Math.round(SR_SFX * dur);
+  const b = ctx.createBuffer(1, n, SR_SFX);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = b;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.Q.value = 1.4;
+  f.frequency.setValueAtTime(de, t);
+  f.frequency.exponentialRampToValueAtTime(para, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.25);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(saida);
+  src.start(t);
+}
+// receitas: cada uma desenha o efeito numa linha do tempo
+const RECEITAS_SFX = {
+  entrar: { dur: 0.9, f: (c, o) => { nota(c, o, 0, 587.33, 0.5, { vol: 0.22 }); nota(c, o, 0.085, 880, 0.6, { vol: 0.22 }); nota(c, o, 0.17, 1174.66, 0.7, { vol: 0.13 }); } },
+  sair: { dur: 0.9, f: (c, o) => { nota(c, o, 0, 880, 0.45, { vol: 0.2 }); nota(c, o, 0.09, 587.33, 0.5, { vol: 0.2 }); nota(c, o, 0.18, 440, 0.6, { vol: 0.14 }); } },
+  outro_entrou: { dur: 0.7, f: (c, o) => { nota(c, o, 0, 698.46, 0.35, { vol: 0.13 }); nota(c, o, 0.08, 1046.5, 0.45, { vol: 0.13 }); } },
+  outro_saiu: { dur: 0.7, f: (c, o) => { nota(c, o, 0, 1046.5, 0.35, { vol: 0.12 }); nota(c, o, 0.08, 698.46, 0.45, { vol: 0.12 }); } },
+  msg: { dur: 0.8, f: (c, o) => { nota(c, o, 0, 1318.5, 0.32, { vol: 0.16, parciais: [[1, 1], [2.76, 0.3], [5.4, 0.1]] }); nota(c, o, 0.075, 1760, 0.5, { vol: 0.15, parciais: [[1, 1], [2.76, 0.28], [5.4, 0.08]] }); } },
+  mencao: { dur: 1.0, f: (c, o) => { [1046.5, 1318.5, 1568, 2093].forEach((fq, i) => nota(c, o, i * 0.07, fq, 0.55, { vol: i === 3 ? 0.1 : 0.16, parciais: [[1, 1], [2.76, 0.3], [5.4, 0.1]] })); } },
+  dm: { dur: 0.9, f: (c, o) => { nota(c, o, 0, 987.77, 0.35, { vol: 0.16, parciais: [[1, 1], [2.76, 0.3]] }); nota(c, o, 0.1, 1479.98, 0.6, { vol: 0.16, parciais: [[1, 1], [2.76, 0.3]] }); } },
+  enviada: { dur: 0.25, f: (c, o) => { sopro(c, o, 0, 0.11, 1800, 5200, 0.05); nota(c, o, 0.01, 1567.98, 0.12, { vol: 0.05, parciais: [[1, 1]] }); } },
+  tela_on: { dur: 1.0, f: (c, o) => { varrida(c, o, 0, 330, 990, 0.28, 0.08); sopro(c, o, 0, 0.3, 600, 4000, 0.04); nota(c, o, 0.24, 783.99, 0.5, { vol: 0.17 }); nota(c, o, 0.33, 1174.66, 0.6, { vol: 0.15 }); } },
+  tela_off: { dur: 1.0, f: (c, o) => { nota(c, o, 0, 1174.66, 0.35, { vol: 0.15 }); nota(c, o, 0.09, 783.99, 0.4, { vol: 0.15 }); varrida(c, o, 0.16, 990, 330, 0.3, 0.07); sopro(c, o, 0.16, 0.3, 4000, 600, 0.035); } },
+  tela_outro: { dur: 0.8, f: (c, o) => { varrida(c, o, 0, 440, 880, 0.18, 0.05); nota(c, o, 0.15, 659.25, 0.35, { vol: 0.12 }); nota(c, o, 0.23, 987.77, 0.45, { vol: 0.12 }); } },
+  mudo: { dur: 0.35, f: (c, o) => { nota(c, o, 0, 523.25, 0.12, { vol: 0.16, parciais: [[1, 1], [2, 0.2]], ate: 392 }); } },
+  desmudo: { dur: 0.35, f: (c, o) => { nota(c, o, 0, 392, 0.12, { vol: 0.16, parciais: [[1, 1], [2, 0.2]], ate: 587.33 }); } },
+  surdo: { dur: 0.5, f: (c, o) => { nota(c, o, 0, 659.25, 0.12, { vol: 0.15, parciais: [[1, 1], [2, 0.2]] }); nota(c, o, 0.08, 392, 0.2, { vol: 0.15, parciais: [[1, 1], [2, 0.2]] }); } },
+  desurdo: { dur: 0.5, f: (c, o) => { nota(c, o, 0, 392, 0.12, { vol: 0.15, parciais: [[1, 1], [2, 0.2]] }); nota(c, o, 0.08, 659.25, 0.2, { vol: 0.15, parciais: [[1, 1], [2, 0.2]] }); } },
+  ptt_on: { dur: 0.2, f: (c, o) => nota(c, o, 0, 739.99, 0.09, { vol: 0.1, parciais: [[1, 1]] }) },
+  ptt_off: { dur: 0.2, f: (c, o) => nota(c, o, 0, 554.37, 0.09, { vol: 0.1, parciais: [[1, 1]] }) },
+};
+function impulsoReverb(ctx, seg = 0.9) {
+  const n = Math.round(SR_SFX * seg);
+  const b = ctx.createBuffer(2, n, SR_SFX);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2);
+  }
+  return b;
+}
+function sintetizarSfx(tipo) {
+  if (sfxCache.has(tipo)) return sfxCache.get(tipo);
+  const r = RECEITAS_SFX[tipo];
+  if (!r || typeof OfflineAudioContext === 'undefined') return Promise.resolve(null);
+  const ctx = new OfflineAudioContext(2, Math.round(SR_SFX * r.dur), SR_SFX);
+  const seco = ctx.createGain();
+  const molhado = ctx.createGain();
+  const rev = ctx.createConvolver();
+  rev.buffer = impulsoReverb(ctx);
+  molhado.gain.value = 0.16;
+  seco.connect(ctx.destination);
+  seco.connect(rev).connect(molhado).connect(ctx.destination);
+  r.f(ctx, seco);
+  const p = ctx.startRendering().catch(() => null);
+  sfxCache.set(tipo, p);
+  return p;
+}
+// gera tudo logo depois de abrir o app (o primeiro som não atrasa)
+setTimeout(() => { for (const t of Object.keys(RECEITAS_SFX)) sintetizarSfx(t); }, 2500);
+let ultimoSfx = {};
+async function som(tipo) {
+  if (cfg.volEfeitos <= 0) return;
+  const agora = performance.now();
+  if (agora - (ultimoSfx[tipo] || 0) < 120) return; // o mesmo som duas vezes seguidas não empilha
+  ultimoSfx[tipo] = agora;
   try {
+    const buf = await sintetizarSfx(tipo);
+    if (!buf) return;
     const ctx = contexto();
     if (ctx.state === 'suspended') ctx.resume();
-    const notas = { entrar: [523, 784], sair: [784, 523], msg: [880], mencao: [988, 1319], outro_entrou: [660, 880], outro_saiu: [660, 440], ptt_on: [740], ptt_off: [554] }[tipo] || [440];
-    notas.forEach((f, i) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = 'sine';
-      o.frequency.value = f;
-      const t0 = ctx.currentTime + i * 0.09;
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.12, t0 + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
-      o.connect(g).connect(ctx.destination);
-      o.start(t0);
-      o.stop(t0 + 0.18);
-    });
+    const src = ctx.createBufferSource();
+    const g = ctx.createGain();
+    src.buffer = buf;
+    g.gain.value = cfg.volEfeitos * 1.6;
+    src.connect(g).connect(ctx.destination);
+    src.start();
   } catch { /* sem áudio */ }
 }
 
@@ -1125,6 +1250,8 @@ function aplicarPortao(stream) {
   if (!no) return;
   const p = parametrosPortao();
   for (const [k, v] of Object.entries(p)) no.parameters.get(k).setValueAtTime(v, no.context.currentTime);
+  const sup = stream.extra.supressor;
+  if (sup) sup.parameters.get('forca').setValueAtTime(cfg.supressao / 100, sup.context.currentTime);
 }
 async function processarMic(bruto) {
   const ctx = contexto();
@@ -1139,11 +1266,15 @@ async function processarMic(bruto) {
   const passaAlta = ctx.createBiquadFilter();
   passaAlta.type = 'highpass';
   passaAlta.frequency.value = 85;
+  // supressor espectral (tira ventilador/chiado também durante a fala) -> portão (corta entre as falas)
+  let supressor = null;
+  try { supressor = new AudioWorkletNode(ctx, 'supressor-ruido', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }); } catch (e) { console.warn('Supressor indisponível:', e); }
   const portao = new AudioWorkletNode(ctx, 'portao-ruido', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
   const dest = ctx.createMediaStreamDestination();
-  src.connect(passaAlta).connect(portao).connect(dest);
+  if (supressor) src.connect(passaAlta).connect(supressor).connect(portao).connect(dest);
+  else src.connect(passaAlta).connect(portao).connect(dest);
   const stream = dest.stream;
-  stream.extra = { bruto, src, portao, nivel: null, onNivel: null };
+  stream.extra = { bruto, src, portao, supressor, nivel: null, onNivel: null };
   portao.port.onmessage = (e) => { stream.extra.nivel = e.data; stream.extra.onNivel?.(e.data); };
   aplicarPortao(stream);
   return stream;
@@ -1153,7 +1284,7 @@ function pararMic(stream) {
   stream.getTracks().forEach((t) => t.stop());
   if (stream.extra) {
     stream.extra.bruto.getTracks().forEach((t) => t.stop());
-    try { stream.extra.src.disconnect(); stream.extra.portao.disconnect(); } catch { /* ok */ }
+    try { stream.extra.src.disconnect(); stream.extra.supressor?.disconnect(); stream.extra.portao.disconnect(); } catch { /* ok */ }
   }
 }
 async function pegarMic() {
@@ -1192,6 +1323,7 @@ async function entrarVoz(canalId) {
   if (voz.mic) monitorar(estado.cid, voz.mic);
   voz.canal = canalId;
   voz.anteriores = new Set();
+  voz.telasAntes = null;
   enviar({ t: 'voz-entrar', canal: canalId, mudo: voz.mudo, surdo: voz.surdo });
   som('entrar');
   mostrarVista('voz');
@@ -1236,12 +1368,13 @@ function alternarMudo() {
   localStorage.setItem('mudo', voz.mudo ? '1' : '0');
   aplicarMudo();
   enviarEstadoVoz();
-  som(voz.mudo ? 'sair' : 'entrar');
+  som(voz.mudo ? 'mudo' : 'desmudo');
 }
 function alternarSurdo() {
   if (!voz.surdo) { voz.mudoAntesSurdo = voz.mudo; voz.surdo = true; } else { voz.surdo = false; voz.mudo = voz.mudoAntesSurdo; }
   aplicarMudo();
   enviarEstadoVoz();
+  som(voz.surdo ? 'surdo' : 'desurdo');
 }
 $('#btn-mudo').addEventListener('click', alternarMudo);
 $('#btn-mudo-call').addEventListener('click', alternarMudo);
@@ -1431,6 +1564,13 @@ function reconciliarVoz() {
     for (const id of ids) if (!voz.anteriores.has(id) && id !== estado.cid) { som('outro_entrou'); break; }
     for (const id of voz.anteriores) if (!ids.has(id) && id !== estado.cid) { som('outro_saiu'); break; }
   }
+  // alguém da sala começou/parou de transmitir a tela
+  const telasAgora = new Set(ps.filter((u) => u.tela && u.id !== estado.cid).map((u) => u.id));
+  if (voz.telasAntes) {
+    for (const id of telasAgora) if (!voz.telasAntes.has(id)) { som('tela_outro'); break; }
+    for (const id of voz.telasAntes) if (!telasAgora.has(id) && ids.has(id)) { som('tela_off'); break; }
+  }
+  voz.telasAntes = telasAgora;
   voz.anteriores = ids;
   atualizarStatusConexao();
 }
@@ -1499,6 +1639,7 @@ async function alternarTela() {
   for (const par of voz.pares.values()) if (par.tracksAdicionadas) adicionarTela(par);
   enviarEstadoVoz();
   atualizarBotoes();
+  som('tela_on');
   mostrarVista('voz');
 }
 
@@ -1506,6 +1647,7 @@ function pararTela(avisar) {
   if (!voz.tela) return;
   voz.tela.getTracks().forEach((t) => t.stop());
   voz.tela = null;
+  if (avisar) som('tela_off');
   for (const par of voz.pares.values()) for (const s of par.telaSenders) s.sender.replaceTrack(null).catch(() => {});
   if (avisar) enviarEstadoVoz();
   atualizarBotoes();
@@ -1610,6 +1752,8 @@ async function abrirConfig(focoPerfil) {
   renderRascunhoPerfil();
   $('#chk-ruido').checked = cfg.ruido;
   $('#rng-portao').value = cfg.portao;
+  $('#rng-supressao').value = cfg.supressao;
+  $('#txt-supressao').textContent = textoSupressao();
   $('#chk-portao-auto').checked = cfg.portaoAuto;
   $('#chk-anticlique').checked = cfg.antiClique;
   $('#txt-portao').textContent = textoPortao();
@@ -1977,6 +2121,8 @@ $('#adm-novo').addEventListener('click', () => {
 
 // ------------------------------------------------------------------ controles do filtro de ruído
 $('#rng-portao').addEventListener('input', (e) => { cfg.portao = Number(e.target.value); salvarPortao(); });
+$('#rng-supressao').addEventListener('input', (e) => { cfg.supressao = Number(e.target.value); salvarSupressao(); });
+$('#chk-ouvir-mic').addEventListener('change', () => { if (testeMic) iniciarTesteMic(); });
 $('#chk-portao-auto').addEventListener('change', (e) => { cfg.portaoAuto = e.target.checked; salvarPortao(); });
 $('#chk-anticlique').addEventListener('change', (e) => { cfg.antiClique = e.target.checked; salvarPortao(); });
 

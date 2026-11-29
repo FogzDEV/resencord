@@ -21,4 +21,8 @@ contextBridge.exposeInMainWorld('resencordDesktop', {
   // jogo aberto agora (pra mostrar "Jogando X")
   aoJogo: (cb) => { ouvir('jogo', (jogo) => cb(typeof jogo === 'string' ? jogo : null)); ipcRenderer.send('jogo:ativar'); },
   aviso: (titulo, corpo) => ipcRenderer.send('aviso', String(titulo || ''), String(corpo || '')),
+  // bolinha vermelha com o número de menções em cima do ícone na barra de tarefas (png em data URL, vazio = tira)
+  badge: (png, n) => ipcRenderer.send('badge', typeof png === 'string' ? png : '', Number(n) || 0),
+  // botões "voltar"/"avançar" do mouse e do teclado (pra trocar de conversa)
+  aoNavegar: (cb) => ouvir('navegar', (dir) => cb(dir === 'frente' ? 'frente' : 'voltar')),
 });

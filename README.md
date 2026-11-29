@@ -3,7 +3,9 @@
 Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento de tela, rodando no seu próprio servidor.
 
 - **Contas:** cada pessoa cria a sua com usuário e senha. Só entra quem tem o código de convite.
-- **Perfil:** foto, nome de exibição e cor. Dá pra trocar a senha e sair da conta.
+- **Perfil (igual ao do Discord):** foto, nome, cor, **banner** (imagem ou cor, GIF animado também vale), **pronomes**, **Sobre mim** (com negrito, itálico e links) e **tema de cores** do cartão. Clique em qualquer pessoa (lista de membros, nome ou foto numa mensagem, gente na call) pra abrir o cartão dela, com "Membro desde", o que está jogando, em qual call está e um campo pra mandar mensagem direta na hora. O botão direito continua abrindo o menu de volume, silenciar e banir. Dá pra trocar a senha e sair da conta.
+- **GIFs:** botão **GIF** ao lado do emoji. Mostra os GIFs em alta, categorias (Rindo, Triste, Comemorando…) e busca na internet. A estrela guarda nos **Favoritos**, que ficam salvos na conta (valem em qualquer aparelho). Shift+clique manda sem fechar. Precisa de uma chave grátis (veja "Ligar os GIFs" mais abaixo).
+- **Voltar e avançar entre conversas:** os **botões laterais do mouse (M4/M5)** voltam e avançam entre os canais e DMs que você abriu, igual ao navegador. Também funciona com **Alt+←/Alt+→** e com as teclas de voltar/avançar do teclado. Se o botão lateral estiver sendo usado no aperte-para-falar, ele não troca de conversa.
 - **Chat:** histórico salvo. Clicar numa imagem abre um visor dentro do app, com zoom pela roda do mouse e dá pra arrastar. Passe o mouse numa mensagem (ou clique com o botão direito) pra **responder**, **reagir com emoji**, **editar** (ou seta pra cima com a caixa vazia), **fixar** e apagar. Tem `**negrito**`, `*itálico*`, `~~riscado~~`, `||spoiler||`, `` `código` ``, blocos ```` ``` ```` e links.
 - **Menções e não lidas:** `@nome` (o app sugere enquanto você digita) e `@todos`. Quem é mencionado ou respondido recebe som e notificação mesmo com o canal silenciado, e vê um contador vermelho no canal. Canais com mensagem nova ficam em negrito, e isso fica salvo no servidor (vale em qualquer aparelho). Botão direito num canal: **Silenciar canal** ou **Marcar como lido**.
 - **Busca:** campo "Buscar" no topo procura em todas as mensagens, inclusive as antigas. Filtros: `de:usuario`, `em:canal`, `tem:imagem`, `tem:arquivo`, `tem:link`, `tem:video`, `tem:audio`, `tem:enquete`. Clicar num resultado pula pra mensagem.
@@ -17,7 +19,11 @@ Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento 
 - **Eventos e lembretes:** botão `+` → "Marcar evento", ou direto no chat: `/lembrar 21h ranked`, `/lembrar amanhã 20h filme`, `/lembrar sexta 19h churrasco`, `/lembrar em 30 min pizza`. Quem vai clica em "Eu vou", e na hora o bot avisa todo mundo do canal com som e notificação.
 - **Status:** online, ausente, não perturbe e invisível, mais uma frase personalizada. Clique no seu nome, no canto de baixo. O app marca ausente sozinho depois de 10 minutos parado (menos durante call). No "não perturbe" ficam sem som e sem notificação as mensagens novas.
 - **Volume por pessoa:** botão direito em alguém mostra o volume dessa pessoa (0 a 200%) e a opção **Silenciar (só pra você)**.
-- **Supressão de ruído ajustável:** nas configurações, "Cortar sons entre as falas" vai de 0 a 100 e tem modo automático. A opção "Ignorar cliques de teclado e mouse" barra o som do teclado entre as falas; enquanto a pessoa fala e digita ao mesmo tempo, um pouco do clique ainda passa. Use "Testar microfone" pra ajustar: a barra fica verde quando o som passa.
+- **Supressão de ruído do Resencord:** um filtro próprio (espectral) tira ventilador, ar-condicionado, chiado e zumbido do PC **também enquanto você fala** (nos testes: ~16–20 dB a menos de ruído nas pausas e voz ~4 dB mais limpa durante a fala, usando ~1% do processador). Fica em Configurações → Voz, de 0 (desligada) a 100 (forte). Marque "Ouvir meu microfone durante o teste" pra comparar com fone.
+- **Corte entre as falas:** nas configurações, "Cortar sons entre as falas" vai de 0 a 100 e tem modo automático. A opção "Ignorar cliques de teclado e mouse" barra o som do teclado entre as falas; enquanto a pessoa fala e digita ao mesmo tempo, um pouco do clique ainda passa. Use "Testar microfone" pra ajustar: a barra fica verde quando o som passa.
+- **Sons do app:** sons novos pra entrar e sair da call, alguém entrar/sair, mensagem, menção, mensagem direta, abrir e fechar a transmissão de tela (sua e dos outros), mutar/desmutar e ensurdecer. Volume próprio em Configurações → Voz, com botões pra ouvir cada som. Dá pra ligar um som ao enviar mensagem.
+- **Contador no ícone:** com menção ou mensagem direta não lida, aparece uma **bolinha vermelha com o número** em cima do ícone do Resencord na barra de tarefas do Windows (e no ícone da aba). Só mensagem nova num canal = bolinha sem número.
+- **Monitor do servidor (admin):** Configurações → Administração → **Monitor do servidor**. Mostra CPU, memória, disco e rede da VM com gráficos ao vivo (atualiza a cada 2 s), quem está online, quem está em cada sala, mensagens, tamanho dos arquivos e dos backups, quando foi o último backup, o que está configurado (TURN, GIFs, convite) e os **logs do servidor** (com filtro de erros e botão de copiar).
 - **Administração:** a primeira conta criada vira administradora. Quem é admin pode banir e desbanir pessoas, dar ou tirar o cargo de admin, apagar qualquer mensagem e gerar outro código de convite, tudo em Configurações → Administração (ou no botão direito numa pessoa).
 - **Voz:** mudo, ensurdecer, volume de cada pessoa e destaque em quem está falando.
 - **Aperte para falar:** em Configurações → Voz, escolha "Aperte para falar" e a tecla (ou um botão lateral do mouse). No app de Windows funciona com o jogo na frente; no navegador, só com o Resencord na tela.
@@ -42,13 +48,23 @@ O app abre o mesmo Resencord numa janela própria, então o chat e a call atuali
 - **Atalhos dentro do jogo:** **Ctrl+Shift+M** (silenciar), **Ctrl+Shift+D** (ensurdecer) e **Ctrl+Shift+X** (salvar clipe) funcionam mesmo com o jogo em primeiro plano. A tecla do aperte-para-falar também.
 - **Jogando agora:** o app vê qual jogo está aberto e mostra "Jogando X" embaixo do seu nome. Reconhece jogos da Steam, Epic, Riot, Xbox, EA, Ubisoft e GOG, além de uma lista de jogos populares. Dá pra desligar em Configurações → Voz.
 - **Bandeja do sistema:** fechar a janela deixa o app rodando perto do relógio. Pelo menu de lá dá pra marcar "Iniciar com o Windows".
-- **Notificações:** aviso de mensagem nova, e o ícone pisca na barra de tarefas.
+- **Notificações:** aviso de mensagem nova, o ícone pisca e ganha a **bolinha vermelha com o número de menções** na barra de tarefas.
+- **Botões laterais do mouse:** voltam e avançam entre as conversas.
 - **Call sem engasgo:** a call e a transmissão continuam lisas com a janela minimizada.
 - **Atualiza sozinho:** quando sai uma versão nova do programa, ele baixa e instala ao fechar.
 
 O instalador é montado automaticamente pelo GitHub (aba **Actions**) sempre que algo muda na pasta `desktop/`. Pra lançar uma versão nova do programa, aumente o `"version"` em `desktop/package.json` (ex.: `1.0.0` → `1.0.1`). Mudanças só no site **não** precisam de versão nova do programa.
 
 > O instalador não tem assinatura digital paga, então na primeira vez o Windows pode mostrar "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**.
+
+## Ligar os GIFs
+
+A busca de GIFs usa um serviço grátis de fora (o Tenor, que o Discord usava, fechou a API em junho de 2026). Funciona com a **KLIPY** (recomendado, grátis pra sempre) ou com o **GIPHY**:
+
+1. Crie uma conta de desenvolvedor em **[klipy.com/developers](https://klipy.com/developers)** e gere uma chave de API (no GIPHY: [developers.giphy.com](https://developers.giphy.com)).
+2. No Resencord, com uma conta de admin: **Configurações → Administração → GIFs**, escolha KLIPY ou GIPHY, cole a chave e clique em **Salvar**. O servidor testa a chave antes de guardar.
+
+Pronto: o botão GIF passa a funcionar pra todo mundo na hora. A chave fica só na VM (`data/segredos.json`) e **não vai no backup** baixável. Se preferir, também dá pra colocar `KLIPY_KEY=...` (ou `GIPHY_KEY=...`) no `/etc/resencord.env` e reiniciar.
 
 ---
 

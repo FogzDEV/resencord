@@ -91,6 +91,11 @@ function criarJanela(oculta) {
     if (/^\(\d+\)/.test(titulo) && !janela.isFocused()) janela.flashFrame(true);
   });
   janela.on('focus', () => janela.flashFrame(false));
+  // botões laterais do mouse e teclas "voltar/avançar" do teclado (Windows): troca de conversa no app
+  janela.on('app-command', (e, comando) => {
+    if (comando === 'browser-backward') enviarPagina('navegar', 'voltar');
+    if (comando === 'browser-forward') enviarPagina('navegar', 'frente');
+  });
   // fechar = esconder na bandeja (igual ao Discord)
   janela.on('close', (e) => {
     if (!saindo) { e.preventDefault(); janela.hide(); }
@@ -239,6 +244,17 @@ ipcMain.on('jogo:ativar', (e) => {
   if (!daJanela(e)) return;
   if (!pararJogos) pararJogos = iniciarDeteccao((jogo) => { jogoAtual = jogo; enviarPagina('jogo', jogo); });
   else enviarPagina('jogo', jogoAtual);
+});
+
+// ---- contador de não lidas em cima do ícone na barra de tarefas (igual ao Discord)
+ipcMain.on('badge', (e, png, n) => {
+  if (!daJanela(e) || !janela || janela.isDestroyed()) return;
+  const ok = typeof png === 'string' && png.startsWith('data:image/png;base64,') && png.length < 64 * 1024;
+  const img = ok ? nativeImage.createFromDataURL(png) : null;
+  if (process.platform === 'win32') janela.setOverlayIcon(img && !img.isEmpty() ? img : null, img ? (n ? `${n} menções não lidas` : 'Mensagens não lidas') : '');
+  else if (process.platform === 'darwin') app.dock?.setBadge(img ? (n ? String(n) : '•') : '');
+  else app.setBadgeCount?.(n);
+  bandeja?.setToolTip(img ? (n ? `Resencord — ${n} menção(ões)` : 'Resencord — mensagens novas') : 'Resencord');
 });
 
 // ---- notificação simples (ex: clipe salvo com o jogo na frente)

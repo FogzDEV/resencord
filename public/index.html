@@ -232,7 +232,12 @@
           <button type="button" class="btn pequeno" id="btn-testar-som">Testar som</button>
         </div>
         <div class="txt-medidor" id="txt-medidor"></div>
-        <label class="check"><input type="checkbox" id="chk-ruido" checked> Supressão de ruído do navegador (ventilador, chiado, eco)</label>
+        <label class="check ouvir-mic"><input type="checkbox" id="chk-ouvir-mic"> Ouvir meu microfone durante o teste (use fone pra não dar eco)</label>
+        <label>Supressão de ruído do Resencord: <span class="txt-portao" id="txt-supressao"></span>
+          <input type="range" id="rng-supressao" min="0" max="100" step="1">
+        </label>
+        <small class="dica">Tira ventilador, ar-condicionado, chiado e zumbido do PC também <b>enquanto você fala</b>. Quanto mais forte, mais ruído some (no máximo a voz pode ficar um pouco "abafada").</small>
+        <label class="check"><input type="checkbox" id="chk-ruido" checked> Supressão de ruído do navegador (ajuda com eco)</label>
         <label>Cortar sons entre as falas: <span class="txt-portao" id="txt-portao"></span>
           <input type="range" id="rng-portao" min="0" max="100" step="1">
         </label>
@@ -252,6 +257,9 @@
           <small id="dica-tecla"></small>
         </div>
         <label>Volume do soundboard <input type="range" id="rng-sons" min="0" max="100" step="1"></label>
+        <label>Volume dos sons do app (entrar e sair da call, mensagens, tela) <input type="range" id="rng-efeitos" min="0" max="100" step="1"></label>
+        <label class="check"><input type="checkbox" id="chk-som-enviar"> Tocar um som ao enviar mensagem</label>
+        <div class="previa-sons" id="previa-sons"></div>
         <label class="check" id="lbl-clipes"><input type="checkbox" id="chk-clipes"> Guardar os últimos segundos das transmissões de tela pra salvar clipes (usa um pouco mais de processador)</label>
         <label class="check" id="lbl-jogo" hidden><input type="checkbox" id="chk-jogo"> Mostrar pros outros o jogo que eu estou jogando</label>
         <label class="check" id="lbl-notif"><input type="checkbox" id="chk-notif"> Avisar mensagens novas quando a aba estiver em segundo plano</label>
@@ -308,5 +316,6 @@
 
   <script src="/app.js"></script>
   <script src="/extras.js"></script>
+  <script src="/novidades.js"></script>
 </body>
 </html>
