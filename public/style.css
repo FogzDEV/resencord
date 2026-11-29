@@ -904,3 +904,91 @@ kbd { background: var(--bg-3); border: 1px solid #3f4147; border-bottom-width: 2
 .mon-filtros .btn.ativo { color: var(--texto-forte); text-decoration: underline; }
 .mon-logs { background: var(--bg-3); border-radius: 6px; padding: 10px; margin: 0; max-height: 320px; overflow: auto; font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
 .mon-logs .lg-warn { color: #f0b232; } .mon-logs .lg-error { color: #fa777c; }
+
+/* atalhos globais (app de PC) */
+.atalhos-globais { display: flex; flex-direction: column; gap: 6px; }
+.atalhos-globais .rotulo-campo small { font-weight: 400; color: var(--texto-fraco); }
+.linha-atalho { display: flex; align-items: center; gap: 8px; font-size: 14px; flex-wrap: wrap; }
+.linha-atalho > span { min-width: 130px; }
+.linha-atalho kbd { font-size: 13px; padding: 2px 8px; min-width: 70px; text-align: center; }
+.linha-atalho kbd.erro { border-color: var(--vermelho); color: var(--vermelho); }
+.linha-atalho.gravando kbd { border-color: var(--acento); color: var(--acento); animation: pulsoAtalho 1s infinite; }
+@keyframes pulsoAtalho { 50% { opacity: .55; } }
+#toast-som kbd { font-size: 12px; padding: 0 5px; }
+
+/* assistir junto: fila / playlist */
+.yt-modos { display: flex; gap: 16px; flex-wrap: wrap; }
+.tile-yt [data-yt="fila"] { position: relative; }
+.tile-yt .yt-qtd { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--acento); color: #fff; font-size: 10px; line-height: 16px; font-weight: 700; }
+.tile-yt .yt-qtd:empty { display: none; }
+.tile-yt .yt-controles button:disabled { opacity: .35; cursor: default; }
+.fila { display: flex; flex-direction: column; gap: 10px; min-width: min(460px, 80vw); }
+.fila img { width: 64px; height: 48px; object-fit: cover; border-radius: 4px; flex: none; background: var(--bg-3); }
+.fila-agora, .fila-itens li { display: flex; align-items: center; gap: 10px; }
+.fila-agora { padding: 8px; border-radius: var(--raio); background: var(--bg-3); }
+.fila-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.fila-txt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--texto-forte); }
+.fila-txt small { color: var(--texto-fraco); font-size: 12px; }
+.fila-lista { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--texto-fraco); font-size: 13px; }
+.fila-lista .ic { width: 16px; height: 16px; }
+.fila-acoes { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--texto-fraco); }
+.fila-acoes span { flex: 1; }
+.fila-itens { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.fila-itens li { padding: 4px; border-radius: 6px; }
+.fila-itens li:hover { background: var(--bg-hover); }
+.fila-itens li .btn { padding: 4px 6px; }
+.fila-itens li .ic { width: 16px; height: 16px; }
+.fila-vazia { color: var(--texto-fraco); font-size: 14px; margin: 0; }
+
+/* ================================================================== celular (navegador e app de Android) */
+.so-celular { display: none; }
+.sombra.ativa { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 15; animation: sombraEntra .15s; }
+@keyframes sombraEntra { from { opacity: 0; } }
+/* áreas seguras (recorte da câmera, barra de gestos) */
+.app { padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) 0 env(safe-area-inset-left, 0); box-sizing: border-box; }
+.rodape-chat { padding-bottom: env(safe-area-inset-bottom, 0); }
+.painel-usuario { padding-bottom: max(8px, env(safe-area-inset-bottom, 0)); }
+.area-call { padding-bottom: max(8px, env(safe-area-inset-bottom, 0)); }
+
+@media (max-width: 1000px) {
+  .so-celular { display: grid; }
+  /* membros viram uma gaveta que sai da direita */
+  .membros { display: block; position: fixed; right: 0; top: 0; bottom: 0; width: min(280px, 85vw); z-index: 20;
+    transform: translateX(105%); transition: transform .22s ease; padding-top: calc(16px + env(safe-area-inset-top, 0)); padding-bottom: env(safe-area-inset-bottom, 0); }
+  .membros.aberta { transform: none; box-shadow: -8px 0 24px rgba(0,0,0,.4); }
+}
+@media (max-width: 700px) {
+  .lateral { padding-top: env(safe-area-inset-top, 0); transition: transform .22s ease; width: min(300px, 85vw); }
+  .lateral.aberta { box-shadow: 8px 0 24px rgba(0,0,0,.4); }
+  .lateral.aberta + .sombra { display: none; } /* a sombra agora é controlada por .ativa */
+  .topo { padding: 0 8px 0 12px; gap: 4px; }
+  .topo-acoes { gap: 2px; }
+  .busca input, .busca input:focus { width: 92px; }
+  .busca input:focus { width: 150px; }
+  .topo .icone { width: 40px; height: 40px; }
+  /* mensagens: sem a barra de ações flutuando (segure a mensagem pra ver o menu) */
+  .toque .msg:hover { background: none; }
+  .toque .msg:hover .acoes-msg { display: none; }
+  .toque .msg .reacao.add { display: none; }
+  .rodape-chat { padding-left: 8px; padding-right: 8px; }
+  .compositor textarea { font-size: 16px; }
+  /* configurações em tela cheia */
+  .dialogo { width: 100vw; max-width: 100vw; max-height: 100dvh; border-radius: 0; }
+  #dlg-config { height: 100dvh; margin: 0; padding-top: env(safe-area-inset-top, 0); }
+  .dlg-cab { padding: 14px 12px 6px 16px; }
+  .dlg-corpo { padding: 0 16px 8px; }
+  .dlg-rodape { padding: 12px 16px max(12px, env(safe-area-inset-bottom, 0)); }
+  .dlg-rodape #link-app { order: -1; flex-basis: 100%; margin: 0 0 4px; text-align: center; }
+  .linha-atalho > span { min-width: 0; flex-basis: 100%; }
+  /* call */
+  .barra-call { gap: 10px; }
+  .redondo { width: 46px; height: 46px; }
+  .pessoas { gap: 8px; }
+  .tile-pessoa { width: calc(50% - 4px); max-width: 200px; height: 130px; }
+  .toque .tile-pessoa .controles-tile { opacity: 0; pointer-events: none; }
+  .toque .tile-pessoa.mostrar-controles .controles-tile { opacity: 1; pointer-events: auto; }
+  .yt-controles { flex-wrap: wrap; }
+  .fila { min-width: 0; }
+  #btn-alto-falante.ativo { background: var(--acento); color: #fff; }
+  #toast-som { bottom: calc(96px + env(safe-area-inset-bottom, 0)); }
+}

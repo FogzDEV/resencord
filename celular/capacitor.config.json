@@ -1,0 +1,19 @@
+{
+  "appId": "org.duckdns.resencord",
+  "appName": "Resencord",
+  "webDir": "www",
+  "backgroundColor": "#313338",
+  "appendUserAgent": "ResencordAndroid/1",
+  "server": {
+    "url": "https://resencord.duckdns.org",
+    "androidScheme": "https",
+    "allowNavigation": ["resencord.duckdns.org"],
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "adjustMarginsForEdgeToEdge": "auto",
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

@@ -1116,6 +1116,58 @@ function idYoutube(url) {
     return id && /^[\w-]{11}$/.test(id) ? id : null;
   } catch { return /^[\w-]{11}$/.test(url) ? url : null; }
 }
+// link do YouTube -> { video, lista } (lista = id da playlist, quando o link tem &list=)
+function linkYoutube(url) {
+  const video = idYoutube(url);
+  let lista = null;
+  try {
+    const u = new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url);
+    if (/(^|\.)(youtube(-nocookie)?\.com|youtu\.be)$/.test(u.hostname)) lista = u.searchParams.get('list');
+  } catch { /* ok */ }
+  if (lista && !/^[\w-]{10,64}$/.test(lista)) lista = null;
+  return { video, lista };
+}
+// lê os vídeos de uma playlist com um player escondido (a API do YouTube devolve a lista de ids)
+async function lerPlaylist(lista) {
+  try { await carregarYT(); } catch { return null; }
+  return new Promise((ok) => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;pointer-events:none;opacity:0';
+    box.appendChild(document.createElement('div'));
+    document.body.appendChild(box);
+    let p = null;
+    let iv = null;
+    let feito = false;
+    const fim = (r) => {
+      if (feito) return;
+      feito = true;
+      clearTimeout(limite);
+      clearInterval(iv);
+      try { p?.destroy(); } catch { /* ok */ }
+      box.remove();
+      ok(r);
+    };
+    const limite = setTimeout(() => fim(null), 12000);
+    p = new YT.Player(box.firstChild, {
+      width: 320, height: 180,
+      playerVars: { listType: 'playlist', list: lista, autoplay: 0, controls: 0, mute: 1, playsinline: 1, origin: location.origin },
+      events: {
+        onReady: () => {
+          let ultimo = 0;
+          let iguais = 0;
+          iv = setInterval(() => {
+            const ids = p.getPlaylist?.() || [];
+            // espera a lista parar de crescer (playlists grandes chegam aos poucos)
+            if (ids.length && ids.length === ultimo) iguais++; else iguais = 0;
+            ultimo = ids.length;
+            if (iguais >= 3) fim(ids.filter((v) => /^[\w-]{11}$/.test(v)));
+          }, 300);
+        },
+        onError: () => fim(null),
+      },
+    });
+  });
+}
 function carregarYT() {
   if (window.YT?.Player) return Promise.resolve();
   yt.api ||= new Promise((ok, erro) => {
@@ -1134,29 +1186,98 @@ function assistirJunto(video) {
   enviar({ t: 'assistir', acao: 'abrir', video });
   if (estado.vista !== 'voz') mostrarVista('voz');
 }
+async function colocarNoAssistir({ video, lista, inteira, modo }) {
+  if (!voz.canal) return aviso('Entre numa sala de voz primeiro.');
+  const acao = modo === 'fila' && estado.assistir ? 'enfileirar' : 'abrir';
+  if (lista && (inteira || !video)) {
+    mostrarToastSom('📺 Lendo a playlist…');
+    let ids = await lerPlaylist(lista);
+    if (ids?.length && video && ids.includes(video)) ids = ids.slice(ids.indexOf(video)); // começa do vídeo do link
+    // sem ids, o servidor tenta ler a playlist sozinho
+    enviar({ t: 'assistir', acao, videos: ids?.length ? ids.slice(0, 200) : undefined, video: ids?.length ? undefined : video || undefined, lista });
+  } else {
+    enviar({ t: 'assistir', acao, video });
+  }
+  if (estado.vista !== 'voz') mostrarVista('voz');
+}
 $('#btn-assistir').addEventListener('click', () => {
+  const tem = !!estado.assistir;
   abrirFormulario({
-    titulo: estado.assistir ? 'Trocar o vídeo' : 'Assistir junto',
+    titulo: tem ? 'Colocar outro vídeo' : 'Assistir junto',
     ok: 'Assistir',
-    corpo: `<div class="form-campos"><label>Link do YouTube <input id="yt-link" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off" spellcheck="false"></label>
+    corpo: `<div class="form-campos"><label>Link do YouTube (vídeo ou playlist) <input id="yt-link" placeholder="https://www.youtube.com/watch?v=…  ou  …/playlist?list=…" autocomplete="off" spellcheck="false"></label>
+      <label class="check" id="yt-op-lista" hidden><input type="checkbox" id="yt-inteira" checked> Tocar a playlist inteira (um vídeo atrás do outro)</label>
+      <div class="yt-modos" ${tem ? '' : 'hidden'}>
+        <label class="check"><input type="radio" name="yt-modo" value="fila" checked> Adicionar à fila</label>
+        <label class="check"><input type="radio" name="yt-modo" value="agora"> Tocar agora (troca o vídeo atual)</label>
+      </div>
       <small>Todo mundo na sala vê o mesmo vídeo, no mesmo ponto. Qualquer um pode pausar, pular ou trocar. O volume é separado pra cada um.</small></div>`,
-    aoAbrir: (c) => c.querySelector('#yt-link').focus(),
+    aoAbrir: (c) => {
+      const inp = c.querySelector('#yt-link');
+      const atualizar = () => {
+        const { video, lista } = linkYoutube(inp.value.trim());
+        c.querySelector('#yt-op-lista').hidden = !(lista && video); // só playlist (sem vídeo) toca a lista sempre
+        $('#dlg-form-ok').textContent = lista && (!video || c.querySelector('#yt-inteira').checked) ? (tem && c.querySelector('[name="yt-modo"]:checked').value === 'fila' ? 'Adicionar playlist' : 'Tocar playlist') : tem && c.querySelector('[name="yt-modo"]:checked').value === 'fila' ? 'Adicionar à fila' : 'Assistir';
+      };
+      c.addEventListener('input', atualizar);
+      c.addEventListener('change', atualizar);
+      inp.focus();
+    },
     aoEnviar: (c) => {
-      const id = idYoutube(c.querySelector('#yt-link').value.trim());
-      if (!id) { aviso('Esse link não parece ser de um vídeo do YouTube.'); return false; }
-      assistirJunto(id);
+      const { video, lista } = linkYoutube(c.querySelector('#yt-link').value.trim());
+      if (!video && !lista) { aviso('Esse link não parece ser de um vídeo ou playlist do YouTube.'); return false; }
+      colocarNoAssistir({ video, lista, inteira: c.querySelector('#yt-inteira').checked, modo: c.querySelector('[name="yt-modo"]:checked')?.value });
     },
   });
 });
+// janela da fila: lista os próximos, com tocar agora / tirar / embaralhar / limpar
+let filaAberta = false;
+function htmlFila() {
+  const s = estado.assistir;
+  if (!s) return '<p class="fila-vazia">Nada tocando.</p>';
+  const item = (f, i) => `<li data-i="${i}" data-video="${esc(f.video)}"><img src="https://i.ytimg.com/vi/${esc(f.video)}/default.jpg" alt="" loading="lazy">
+      <span class="fila-txt"><b>${esc(f.titulo || 'youtu.be/' + f.video)}</b><small>${esc(perfil(f.por).nome)}</small></span>
+      <button type="button" class="btn pequeno link" data-fila="tocar-item" title="Tocar agora">${icone('play')}</button>
+      <button type="button" class="btn pequeno link" data-fila="remover-item" title="Tirar da fila">✕</button></li>`;
+  return `<div class="fila-agora"><img src="https://i.ytimg.com/vi/${esc(s.video)}/default.jpg" alt=""><span class="fila-txt"><small>Tocando agora</small><b>${esc(s.titulo || 'YouTube')}</b></span></div>
+    ${s.lista ? `<p class="fila-lista">${icone('fila')} Playlist${s.lista.titulo ? ': ' + esc(s.lista.titulo) : ''}</p>` : ''}
+    ${s.fila.length ? `<div class="fila-acoes"><span>${s.fila.length} na fila</span><button type="button" class="btn pequeno link" data-fila="embaralhar">Embaralhar</button><button type="button" class="btn pequeno link" data-fila="limpar-fila">Limpar</button></div>
+    <ol class="fila-itens">${s.fila.map(item).join('')}</ol>` : '<p class="fila-vazia">A fila está vazia. Cole um link em "Colocar outro vídeo" → "Adicionar à fila", ou uma playlist inteira.</p>'}`;
+}
+function abrirFila() {
+  filaAberta = true;
+  abrirFormulario({
+    titulo: 'Fila do assistir junto', ok: '',
+    extra: '<button type="button" class="btn pequeno" id="fila-adicionar">Adicionar vídeo ou playlist</button>',
+    corpo: `<div class="fila" id="fila-corpo">${htmlFila()}</div>`,
+    aoFechar: () => { filaAberta = false; },
+    aoAbrir: (c) => {
+      c.querySelector('#fila-corpo').addEventListener('click', (e) => {
+        const a = e.target.closest('[data-fila]')?.dataset.fila;
+        if (!a) return;
+        const li = e.target.closest('li');
+        if (a === 'limpar-fila' && !confirm('Tirar todos os vídeos da fila?')) return;
+        enviar({ t: 'assistir', acao: a, i: li ? Number(li.dataset.i) : undefined, video: li?.dataset.video });
+      });
+      $('#fila-adicionar').addEventListener('click', () => { fecharFormulario(); $('#btn-assistir').click(); });
+    },
+  });
+}
 function tratarAssistir(m) {
   if (m.agora) estado.offsetRelogio = m.agora - Date.now();
   estado.assistir = m.estado || null;
   if (!estado.assistir) destruirPlayerYT();
   if (m.uid && m.uid !== estado.uid && m.acao) {
     const nome = esc(perfil(m.uid).nome);
-    const txt = { abrir: `${nome} colocou um vídeo`, play: `${nome} deu play`, pause: `${nome} pausou o vídeo`, seek: `${nome} pulou pra ${fmtDuracao(m.estado?.pos)}`, fechar: `${nome} fechou o vídeo` }[m.acao];
+    const qtd = m.qtd > 1 ? `${m.qtd} vídeos` : 'um vídeo';
+    const txt = {
+      abrir: m.qtd > 1 ? `${nome} colocou uma playlist (${qtd})` : `${nome} colocou um vídeo`, enfileirar: `${nome} adicionou ${qtd} na fila`,
+      play: `${nome} deu play`, pause: `${nome} pausou o vídeo`, seek: `${nome} pulou pra ${fmtDuracao(m.estado?.pos)}`, fechar: `${nome} fechou o vídeo`,
+      proximo: m.auto ? '' : `${nome} pulou pro próximo`, 'tocar-item': `${nome} trocou o vídeo`, embaralhar: `${nome} embaralhou a fila`, 'limpar-fila': `${nome} limpou a fila`,
+    }[m.acao];
     if (txt) mostrarToastSom('📺 ' + txt);
   }
+  if (filaAberta) { const c = $('#fila-corpo'); if (c) c.innerHTML = htmlFila(); }
   renderVistaVoz();
   atualizarBotoes();
   sincronizarYT();
@@ -1180,7 +1301,9 @@ function criarTileYT() {
     <div class="yt-controles"><button type="button" data-yt="toggle" title="Play / pausa">${icone('play')}</button><span class="yt-tempo">0:00 / 0:00</span>
       <input type="range" class="yt-seek" min="0" max="1000" value="0" aria-label="Posição do vídeo">
       <label class="vol" title="Volume (só pra você)">${icone('alto')}<input type="range" class="yt-vol" min="0" max="100" value="${Number(localStorage.getItem('ytVol') ?? 80)}"></label>
-      <button type="button" data-yt="trocar" title="Trocar o vídeo">${icone('assistir')}</button><button type="button" data-yt="fechar" title="Fechar pra todo mundo">✕</button>
+      <button type="button" data-yt="proximo" title="Próximo da fila">${icone('proximo')}</button>
+      <button type="button" data-yt="fila" title="Fila"><span class="yt-qtd"></span>${icone('fila')}</button>
+      <button type="button" data-yt="trocar" title="Colocar outro vídeo / playlist">${icone('assistir')}</button><button type="button" data-yt="fechar" title="Fechar pra todo mundo">✕</button>
       <button type="button" class="cheia" title="Tela cheia">${icone('tela_cheia')}</button></div>`;
   el.querySelector('.yt-tampa').addEventListener('click', () => {
     const jaFocado = el.classList.contains('foco');
@@ -1200,6 +1323,8 @@ function criarTileYT() {
       enviar({ t: 'assistir', acao: s.tocando ? 'pause' : 'play', pos });
     }
     if (a === 'trocar') $('#btn-assistir').click();
+    if (a === 'fila') abrirFila();
+    if (a === 'proximo' && s.fila?.length) enviar({ t: 'assistir', acao: 'proximo', de: s.video });
     if (a === 'fechar' && confirm('Fechar o vídeo pra todo mundo da sala?')) enviar({ t: 'assistir', acao: 'fechar' });
   });
   const seek = el.querySelector('.yt-seek');
@@ -1219,7 +1344,10 @@ function criarTileYT() {
 async function atualizarTileYT(el) {
   const s = estado.assistir;
   if (!s) return;
-  el.querySelector('.rotulo span').textContent = `${s.titulo || 'YouTube'} · colocado por ${perfil(s.por).nome}`;
+  const n = s.fila?.length || 0;
+  el.querySelector('.rotulo span').textContent = `${s.titulo || 'YouTube'} · colocado por ${perfil(s.por).nome}${n ? ` · ${n} na fila` : ''}`;
+  el.querySelector('[data-yt="proximo"]').disabled = !n;
+  el.querySelector('.yt-qtd').textContent = n || '';
   el.querySelector('[data-yt="toggle"]').innerHTML = icone(s.tocando ? 'pausa' : 'play');
   if (yt.video === s.video && yt.el === el) return;
   const trocouElemento = yt.el !== el;
@@ -1258,6 +1386,13 @@ async function atualizarTileYT(el) {
         av.dataset.erro = 1;
         av.hidden = false;
         av.textContent = [101, 150].includes(e.data) ? 'O dono desse vídeo não deixa ele ser assistido fora do YouTube. Tente outro.' : 'Esse vídeo não pode ser tocado (privado, removido ou com restrição).';
+        // numa playlist, pula sozinho o vídeo que não toca
+        const s = estado.assistir;
+        if (s?.fila?.length && yt.pediuProximo !== s.video) {
+          const de = s.video;
+          av.textContent += ' Pulando pro próximo…';
+          setTimeout(() => { if (estado.assistir?.video === de) { yt.pediuProximo = de; enviar({ t: 'assistir', acao: 'proximo', de, auto: true }); } }, 3000);
+        }
       },
     },
   });
@@ -1272,6 +1407,11 @@ function sincronizarYT() {
   const dur = p.getDuration() || 0;
   const alvo = dur ? Math.min(posEsperada(s), dur) : posEsperada(s);
   const acabou = dur && alvo >= dur - 0.6;
+  // terminou: pede o próximo da fila (todo mundo pede, o servidor só aceita o primeiro)
+  if ((acabou || st === E.ENDED) && s.tocando && s.fila?.length && yt.pediuProximo !== s.video) {
+    yt.pediuProximo = s.video;
+    enviar({ t: 'assistir', acao: 'proximo', de: s.video, auto: true, pos: dur });
+  }
   if (s.tocando && !acabou) {
     if (Math.abs(atual - alvo) > 2) p.seekTo(alvo, true);
     if (st !== E.PLAYING && st !== E.BUFFERING) { p.playVideo(); yt.tentativas++; } else yt.tentativas = 0;

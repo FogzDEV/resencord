@@ -1,0 +1,203 @@
+'use strict';
+/* global $, voz, estado, cfg, embrulhar, aviso, mostrarToastSom, icone, esc, autorDe, infoCanal, resumoMsg, fecharFormulario, navegar */
+// ================================================================== celular (navegador e app de Android)
+// Gavetas de canais e membros com deslizar o dedo, botão "voltar" do Android, call em segundo plano,
+// notificações nativas e alto-falante. No app de Android (Capacitor) o site roda dentro de um WebView
+// e fala com o código nativo pelo plugin "Chamada" (celular/nativo/ChamadaPlugin.java).
+
+const cap = window.Capacitor;
+const NO_ANDROID = !!(cap && (cap.isNativePlatform?.() || cap.platform === 'android' || cap.getPlatform?.() === 'android')) || /ResencordAndroid/.test(navigator.userAgent);
+const TOQUE = matchMedia('(hover: none) and (pointer: coarse)').matches;
+document.documentElement.classList.toggle('toque', TOQUE);
+document.documentElement.classList.toggle('app-android', NO_ANDROID);
+
+// chama um método nativo; fora do app (ou se der erro) devolve null
+function nativo(plugin, metodo, dados = {}) {
+  try {
+    const p = cap?.Plugins?.[plugin];
+    if (p && typeof p[metodo] === 'function') return Promise.resolve(p[metodo](dados)).catch(() => null);
+    if (typeof cap?.nativePromise === 'function') return cap.nativePromise(plugin, metodo, dados).catch(() => null);
+  } catch { /* sem ponte */ }
+  return Promise.resolve(null);
+}
+function ouvirNativo(plugin, evento, cb) {
+  try {
+    const p = cap?.Plugins?.[plugin];
+    if (p?.addListener) return p.addListener(evento, cb);
+    if (typeof cap?.nativeCallback === 'function') return cap.nativeCallback(plugin, 'addListener', { eventName: evento }, cb);
+  } catch { /* sem ponte */ }
+  return null;
+}
+
+// ---------------------------------------------------------------- gavetas (canais à esquerda, membros à direita)
+const lateral = $('#lateral');
+const membros = $('#membros');
+const sombra = $('#sombra');
+const celularPequeno = () => matchMedia('(max-width: 700px)').matches;
+const membrosEmGaveta = () => matchMedia('(max-width: 1000px)').matches;
+function gavetaAberta() {
+  if (lateral.classList.contains('aberta')) return 'canais';
+  if (membros.classList.contains('aberta')) return 'membros';
+  return null;
+}
+function abrirGaveta(qual) {
+  lateral.classList.toggle('aberta', qual === 'canais');
+  membros.classList.toggle('aberta', qual === 'membros');
+  sombra.classList.toggle('ativa', !!qual && (qual === 'membros' || celularPequeno()));
+}
+const fecharGavetas = () => abrirGaveta(null);
+$('#btn-membros').addEventListener('click', () => abrirGaveta(gavetaAberta() === 'membros' ? null : 'membros'));
+sombra.addEventListener('click', fecharGavetas);
+// o botão de menu e a troca de canal já mexem na lateral (app.js); a sombra acompanha
+new MutationObserver(() => sombra.classList.toggle('ativa', !!gavetaAberta() && (gavetaAberta() === 'membros' || celularPequeno())))
+  .observe(lateral, { attributes: true, attributeFilter: ['class'] });
+// tocar numa pessoa abre o cartão por cima: a gaveta de membros pode fechar
+membros.addEventListener('click', (e) => { if (e.target.closest('[data-uid], .membro') && membrosEmGaveta()) setTimeout(fecharGavetas, 50); });
+
+// deslizar o dedo: pra direita abre os canais (ou fecha os membros), pra esquerda abre os membros (ou fecha os canais)
+const toque = { x: 0, y: 0, t: 0, ativo: false, arraste: null };
+const NAO_DESLIZA = 'input[type=range], textarea, input, .yt-seek, .menu-ctx, dialog, .gif-pop, .seletor-emoji, .sons-grade, pre, code, .tile-tela.foco, .fila-itens';
+document.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1 || !membrosEmGaveta()) { toque.ativo = false; return; }
+  const alvo = e.target;
+  if (alvo.closest?.(NAO_DESLIZA) || document.querySelector('dialog[open]')) { toque.ativo = false; return; }
+  // dentro de algo que rola de lado, o dedo rola o conteúdo
+  for (let el = alvo; el && el !== document.body; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 4 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) { toque.ativo = false; return; }
+  }
+  Object.assign(toque, { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), ativo: true });
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!toque.ativo) return;
+  toque.ativo = false;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - toque.x;
+  const dy = t.clientY - toque.y;
+  if (Date.now() - toque.t > 700 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+  if (getSelection()?.toString()) return;
+  const aberta = gavetaAberta();
+  if (dx > 0) {
+    if (aberta === 'membros') fecharGavetas();
+    else if (!aberta && celularPequeno()) abrirGaveta('canais');
+  } else if (aberta === 'canais') fecharGavetas();
+  else if (!aberta) abrirGaveta('membros');
+}, { passive: true });
+addEventListener('resize', () => { if (!membrosEmGaveta()) fecharGavetas(); });
+
+// ---------------------------------------------------------------- botão "voltar" do Android
+// fecha o que estiver por cima (diálogo, menu, gaveta, chat da call); senão volta a conversa anterior; senão minimiza
+function voltarAndroid() {
+  const dlg = [...document.querySelectorAll('dialog[open]')].pop();
+  if (dlg) {
+    if (dlg.id === 'dlg-form' && typeof fecharFormulario === 'function') fecharFormulario(); else dlg.close();
+    return true;
+  }
+  const menu = document.querySelector('.menu-ctx:not([hidden]), .gif-pop:not([hidden]), .seletor-emoji:not([hidden]), .cartao-perfil:not([hidden])');
+  if (menu) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); if (menu.isConnected && !menu.hidden) menu.hidden = true; return true; }
+  if (gavetaAberta()) { fecharGavetas(); return true; }
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
+  const lado = $('#lado-chat');
+  if (lado && !lado.hidden && celularPequeno()) { $('#btn-fechar-chat-call')?.click(); return true; }
+  if (typeof navegar === 'function' && navegar(-1) === true) return true;
+  return false;
+}
+if (NO_ANDROID) {
+  // igual ao Discord: da conversa o voltar leva pra lista de canais; da lista de canais, minimiza (a call continua)
+  ouvirNativo('App', 'backButton', () => {
+    const soCanais = gavetaAberta() === 'canais' && !document.querySelector('dialog[open], .menu-ctx:not([hidden])');
+    if (soCanais) return nativo('App', 'minimizeApp');
+    if (!voltarAndroid()) {
+      if (celularPequeno()) abrirGaveta('canais');
+      else nativo('App', 'minimizeApp');
+    }
+  });
+}
+
+// ---------------------------------------------------------------- call em segundo plano (app de Android)
+// Com a call ativa roda um serviço em primeiro plano: microfone e áudio continuam com a tela apagada.
+let salaNativa = null;
+function nomeSala(id) {
+  const c = estado.canais?.voz?.find((x) => x.id === id);
+  return c?.nome || 'Call';
+}
+async function acompanharCall() {
+  const sala = voz.canal && voz.mic ? voz.canal : null;
+  if (sala === salaNativa) return;
+  salaNativa = sala;
+  if (sala) {
+    const r = await nativo('Chamada', 'iniciar', { sala: nomeSala(sala) });
+    if (r === null && salaNativa === sala) salaNativa = null; // tenta de novo daqui a pouco (ex: permissão do microfone chegando)
+    altoFalante.ligado = true;
+    atualizarAltoFalante();
+  } else {
+    nativo('Chamada', 'parar');
+  }
+  $('#btn-alto-falante').hidden = !sala;
+}
+if (NO_ANDROID) setInterval(acompanharCall, 1000);
+
+const altoFalante = { ligado: true };
+function atualizarAltoFalante() {
+  const b = $('#btn-alto-falante');
+  b.classList.toggle('ativo', altoFalante.ligado);
+  b.title = altoFalante.ligado ? 'Alto-falante ligado (toque pra usar o fone/auricular)' : 'Auricular (toque pra ligar o alto-falante)';
+}
+$('#btn-alto-falante').addEventListener('click', async () => {
+  const r = await nativo('Chamada', 'altoFalante', { ligado: !altoFalante.ligado });
+  altoFalante.ligado = r ? !!r.ligado : !altoFalante.ligado;
+  atualizarAltoFalante();
+  mostrarToastSom(altoFalante.ligado ? '🔊 Alto-falante' : '📱 Auricular / fone');
+});
+
+// ---------------------------------------------------------------- notificações nativas (o WebView não tem a de navegador)
+if (NO_ANDROID) {
+  let pediu = false;
+  embrulhar('notificar', (orig) => function (msg) {
+    if (!document.hidden) return;
+    if (localStorage.getItem('notificacoes') === '0') return;
+    try {
+      const p = autorDe(msg);
+      const info = infoCanal(msg.canal);
+      nativo('Chamada', 'notificar', {
+        titulo: info.tipo === 'dm' ? p.nome : `${p.nome} em ${info.rotulo}`,
+        texto: resumoMsg(msg).slice(0, 300),
+        grupo: String(msg.canal),
+      });
+    } catch { /* ok */ }
+  });
+  // pede a permissão de notificação uma vez, depois que a pessoa entrou
+  const pedir = () => {
+    if (pediu || !estado.uid) return;
+    pediu = true;
+    nativo('Chamada', 'pedirNotificacoes');
+  };
+  setTimeout(pedir, 4000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) nativo('Chamada', 'limparNotificacoes'); });
+}
+
+// ---------------------------------------------------------------- link pro app de Android (no navegador do celular)
+const LINK_APK = 'https://github.com/FogzDEV/resencord/releases/download/android/Resencord.apk';
+if (!NO_ANDROID && /Android/i.test(navigator.userAgent) && !window.resencordDesktop) {
+  const a = $('#link-app');
+  embrulhar('abrirConfig', (orig) => async function (...args) {
+    const r = await orig.apply(this, args);
+    a.href = LINK_APK;
+    a.textContent = '⬇ Baixar app para Android';
+    a.hidden = false;
+    return r;
+  });
+} else if (NO_ANDROID) {
+  embrulhar('abrirConfig', (orig) => async function (...args) {
+    const r = await orig.apply(this, args);
+    $('#link-app').hidden = true;
+    return r;
+  });
+}
+
+// ---------------------------------------------------------------- call: tocar num quadradinho mostra o volume dele
+$('#pessoas').addEventListener('click', (e) => {
+  if (!TOQUE || e.target.closest('.controles-tile')) return;
+  const tile = e.target.closest('.tile-pessoa');
+  document.querySelectorAll('.tile-pessoa.mostrar-controles').forEach((t) => { if (t !== tile) t.classList.remove('mostrar-controles'); });
+  tile?.classList.toggle('mostrar-controles');
+});

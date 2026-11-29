@@ -36,6 +36,10 @@ const ICONES = {
   chat: '<path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm0 14H5.17L4 17.17V4h16v12z"/>',
   play: '<path d="M8 5v14l11-7z"/>',
   pausa: '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>',
+  proximo: '<path d="M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z"/>',
+  pessoas: '<path d="M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>',
+  alto_falante: '<path d="M17 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-5 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm0 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/>',
+  fila: '<path d="M3 6h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm14-4v8l5-4z"/>',
   fone_off: '<path d="M12 3a9 9 0 0 0-7.3 3.74l1.44 1.44A7 7 0 0 1 19 12v1h-3v3.17L19.83 20A2 2 0 0 0 21 18.17V12a9 9 0 0 0-9-9zM2.1 2.1.69 3.51l2.9 2.9A8.96 8.96 0 0 0 3 12v7a2 2 0 0 0 2 2h3v-8H5v-1c0-1.26.34-2.44.92-3.46l13.57 13.57 1.41-1.41L2.1 2.1z"/>',
 };
 const icone = (n) => `<svg viewBox="0 0 24 24" class="ic" aria-hidden="true">${ICONES[n]}</svg>`;
@@ -1207,6 +1211,26 @@ function sintetizarSfx(tipo) {
 }
 // gera tudo logo depois de abrir o app (o primeiro som não atrasa)
 setTimeout(() => { for (const t of Object.keys(RECEITAS_SFX)) sintetizarSfx(t); }, 2500);
+// sons gravados (public/sons/efeitos): têm prioridade sobre os sintetizados.
+// [arquivo, volume relativo] — "alguém entrou/saiu" usa o mesmo som, mais baixo
+const ARQUIVOS_SFX = {
+  entrar: ['entrar', 1], outro_entrou: ['entrar', 0.55],
+  sair: ['sair', 1], outro_saiu: ['sair', 0.55],
+  msg: ['mensagem', 0.9], dm: ['mensagem', 1], mencao: ['mensagem', 1.15],
+  tela_on: ['tela_on', 1], tela_outro: ['tela_on', 0.7], tela_off: ['tela_off', 0.9],
+};
+const arquivosCache = new Map();
+function carregarArquivoSfx(nome) {
+  if (arquivosCache.has(nome)) return arquivosCache.get(nome);
+  const p = fetch(`/sons/efeitos/${nome}.mp3`)
+    .then((r) => (r.ok ? r.arrayBuffer() : null))
+    // decodifica num contexto próprio: criar o contexto principal antes de um clique o deixaria travado ("suspended")
+    .then((b) => (b ? new OfflineAudioContext(2, 1, 48000).decodeAudioData(b) : null))
+    .catch(() => null);
+  arquivosCache.set(nome, p);
+  return p;
+}
+setTimeout(() => { for (const [nome] of Object.values(ARQUIVOS_SFX)) carregarArquivoSfx(nome); }, 3000);
 let ultimoSfx = {};
 async function som(tipo) {
   if (cfg.volEfeitos <= 0) return;
@@ -1214,14 +1238,17 @@ async function som(tipo) {
   if (agora - (ultimoSfx[tipo] || 0) < 120) return; // o mesmo som duas vezes seguidas não empilha
   ultimoSfx[tipo] = agora;
   try {
-    const buf = await sintetizarSfx(tipo);
+    const arq = ARQUIVOS_SFX[tipo];
+    let buf = arq ? await carregarArquivoSfx(arq[0]) : null;
+    let ganho = arq && buf ? arq[1] * 0.9 : 1.6; // os gravados já vêm normalizados
+    if (!buf) { buf = await sintetizarSfx(tipo); ganho = 1.6; }
     if (!buf) return;
     const ctx = contexto();
     if (ctx.state === 'suspended') ctx.resume();
     const src = ctx.createBufferSource();
     const g = ctx.createGain();
     src.buffer = buf;
-    g.gain.value = cfg.volEfeitos * 1.6;
+    g.gain.value = cfg.volEfeitos * ganho;
     src.connect(g).connect(ctx.destination);
     src.start();
   } catch { /* sem áudio */ }
@@ -2126,9 +2153,11 @@ $('#chk-ouvir-mic').addEventListener('change', () => { if (testeMic) iniciarTest
 $('#chk-portao-auto').addEventListener('change', (e) => { cfg.portaoAuto = e.target.checked; salvarPortao(); });
 $('#chk-anticlique').addEventListener('change', (e) => { cfg.antiClique = e.target.checked; salvarPortao(); });
 
-// atalhos: Ctrl+Shift+M muta, Ctrl+Shift+D ensurdece
+// atalhos dentro da janela do Resencord: Ctrl+Shift+M muta, Ctrl+Shift+D ensurdece
+// (os globais, que funcionam dentro do jogo, são configuráveis: novidades.js → atalhos globais)
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || !e.shiftKey) return;
+  if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.repeat) return;
+  if (document.querySelector('.linha-atalho.gravando')) return;
   if (e.key.toLowerCase() === 'm') { e.preventDefault(); alternarMudo(); }
   if (e.key.toLowerCase() === 'd') { e.preventDefault(); alternarSurdo(); }
 });

@@ -246,6 +246,23 @@ ipcMain.on('jogo:ativar', (e) => {
   else enviarPagina('jogo', jogoAtual);
 });
 
+// ---- atalhos globais configuráveis: { mudo, surdo, clipe } -> combinação no formato do Electron
+const RE_ATALHO = /^((CommandOrControl|Control|Alt|Shift|Super)\+){1,3}([A-Z0-9]|F([1-9]|1[0-9]|2[0-4])|num[0-9]|Insert|Delete|Home|End|PageUp|PageDown|Up|Down|Left|Right|Space|Tab|Plus|-|=|,|\.|\/|;|'|\[|\]|\\|`)$|^F([1-9]|1[0-9]|2[0-4])$/;
+ipcMain.handle('atalhos:definir', (e, mapa) => {
+  if (!daJanela(e)) return {};
+  globalShortcut.unregisterAll();
+  const res = {};
+  for (const acao of ['mudo', 'surdo', 'clipe']) {
+    const tecla = typeof mapa?.[acao] === 'string' ? mapa[acao] : '';
+    if (!tecla) { res[acao] = 'vazio'; continue; }
+    if (!RE_ATALHO.test(tecla)) { res[acao] = 'invalido'; continue; }
+    try {
+      res[acao] = globalShortcut.register(tecla, () => enviarPagina('atalho', acao)) ? 'ok' : 'ocupado';
+    } catch { res[acao] = 'invalido'; }
+  }
+  return res;
+});
+
 // ---- contador de não lidas em cima do ícone na barra de tarefas (igual ao Discord)
 ipcMain.on('badge', (e, png, n) => {
   if (!daJanela(e) || !janela || janela.isDestroyed()) return;
@@ -283,10 +300,8 @@ app.whenReady().then(() => {
   configurarSessao();
   criarJanela(process.argv.includes('--oculto'));
   criarBandeja();
-  // atalhos que funcionam mesmo com um jogo em primeiro plano
-  globalShortcut.register('CommandOrControl+Shift+M', () => executar('alternarMudo'));
-  globalShortcut.register('CommandOrControl+Shift+D', () => executar('alternarSurdo'));
-  globalShortcut.register('CommandOrControl+Shift+X', () => enviarPagina('clipe'));
+  // atalhos que funcionam dentro dos jogos: a página manda quais são (Configurações → Voz).
+  // Antes eram fixos (Ctrl+Shift+M / Ctrl+Shift+D) e disparavam sem querer no jogo (agachar + correr + andar).
   configurarAtualizacao();
 });
 

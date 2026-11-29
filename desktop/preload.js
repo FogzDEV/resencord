@@ -25,4 +25,9 @@ contextBridge.exposeInMainWorld('resencordDesktop', {
   badge: (png, n) => ipcRenderer.send('badge', typeof png === 'string' ? png : '', Number(n) || 0),
   // botões "voltar"/"avançar" do mouse e do teclado (pra trocar de conversa)
   aoNavegar: (cb) => ouvir('navegar', (dir) => cb(dir === 'frente' ? 'frente' : 'voltar')),
+  // atalhos globais (funcionam dentro do jogo): { mudo, surdo, clipe } no formato do Electron; vazio = desligado
+  definirAtalhos: (mapa) => ipcRenderer.invoke('atalhos:definir', {
+    mudo: String(mapa?.mudo || ''), surdo: String(mapa?.surdo || ''), clipe: String(mapa?.clipe || ''),
+  }),
+  aoAtalho: (cb) => ouvir('atalho', (acao) => { if (['mudo', 'surdo', 'clipe'].includes(acao)) cb(acao); }),
 });

@@ -597,7 +597,7 @@ function valido(item) {
 function navegar(passo) {
   let j = nav.i + passo;
   while (j >= 0 && j < nav.pilha.length && !valido(nav.pilha[j])) j += passo;
-  if (j < 0 || j >= nav.pilha.length) return;
+  if (j < 0 || j >= nav.pilha.length) return false;
   nav.i = j;
   const item = nav.pilha[j];
   nav.navegando = true;
@@ -606,6 +606,7 @@ function navegar(passo) {
     else if (ehVoz(item.id) && voz.canal === item.id) { mostrarVista('voz'); alternarChatCall(true); }
     else abrirCanal(item.id);
   } finally { nav.navegando = false; }
+  return true;
 }
 embrulhar('abrirCanal', (orig) => function (id, ...a) {
   const r = orig.call(this, id, ...a);
@@ -759,3 +760,124 @@ $('#mon-corpo').addEventListener('click', (e) => {
     navigator.clipboard?.writeText(txt).then(() => aviso('Logs copiados.', 2000));
   }
 });
+
+// ================================================================== atalhos globais configuráveis (app de PC)
+// Antes eram fixos: Ctrl+Shift+M (mutar) e Ctrl+Shift+D (ensurdecer). Dentro do jogo isso é agachar + correr +
+// andar, então a pessoa era mutada "do nada". Agora começam desligados e cada um escolhe a combinação.
+const atalhos = (() => {
+  let salvo = null;
+  try { salvo = JSON.parse(localStorage.getItem('atalhosGlobais') || 'null'); } catch { /* ok */ }
+  // versão 2: quem tinha os antigos perde mutar/ensurdecer (eram a causa do mudo sozinho); o clipe continua
+  if (!salvo || salvo.v !== 2) salvo = { v: 2, mudo: '', surdo: '', clipe: 'CommandOrControl+Shift+X' };
+  return salvo;
+})();
+const NOMES_ATALHO = { mudo: 'Mutar / desmutar', surdo: 'Ensurdecer', clipe: 'Salvar clipe' };
+function nomeAtalho(t) {
+  if (!t) return 'nenhum';
+  return t.replace('CommandOrControl', navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl').replace('Super', 'Win').replace(/\+/g, ' + ').replace(/ \+  \+ $/, ' + +');
+}
+function teclaElectron(e) {
+  const c = e.code;
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3);
+  if (/^Digit[0-9]$/.test(c)) return c.slice(5);
+  if (/^Numpad[0-9]$/.test(c)) return 'num' + c.slice(6);
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(c)) return c;
+  return {
+    Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+    ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Space: 'Space', Tab: 'Tab',
+    Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'",
+    BracketLeft: '[', BracketRight: ']', Backslash: '\\', Backquote: '`',
+  }[c] || null;
+}
+function comboDoEvento(e) {
+  const tecla = teclaElectron(e);
+  if (!tecla) return null;
+  const mods = [];
+  if (e.ctrlKey) mods.push('CommandOrControl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (e.metaKey) mods.push('Super');
+  // sozinha só as teclas F (uma letra sozinha travaria a digitação no PC inteiro)
+  if (!mods.length && !/^F\d+$/.test(tecla)) return null;
+  return [...mods, tecla].join('+');
+}
+// combinações que quase todo jogo usa: avisar antes de aceitar
+function arriscado(combo) {
+  const p = combo.split('+');
+  const tecla = p.at(-1);
+  const soCtrlShift = p.length === 3 && p[0] === 'CommandOrControl' && p[1] === 'Shift';
+  const soUm = p.length === 2 && ['CommandOrControl', 'Shift'].includes(p[0]);
+  return (soCtrlShift || soUm) && /^([A-Z0-9]|Space|Tab)$/.test(tecla);
+}
+let resultadoAtalhos = {};
+async function aplicarAtalhos() {
+  if (!desk.definirAtalhos) return;
+  try { resultadoAtalhos = (await desk.definirAtalhos(atalhos)) || {}; } catch { resultadoAtalhos = {}; }
+  renderAtalhos();
+}
+function salvarAtalhos() {
+  localStorage.setItem('atalhosGlobais', JSON.stringify(atalhos));
+  aplicarAtalhos();
+}
+function renderAtalhos() {
+  const box = $('#atalhos-globais');
+  if (!box) return;
+  box.hidden = !desk.definirAtalhos;
+  for (const linha of box.querySelectorAll('.linha-atalho')) {
+    const a = linha.dataset.atalho;
+    if (linha.classList.contains('gravando')) continue;
+    const kbd = linha.querySelector('kbd');
+    kbd.textContent = nomeAtalho(atalhos[a]);
+    const r = resultadoAtalhos[a];
+    kbd.classList.toggle('erro', r === 'ocupado' || r === 'invalido');
+    kbd.title = r === 'ocupado' ? 'Outro programa já usa essa combinação. Escolha outra.' : r === 'invalido' ? 'Combinação inválida' : '';
+    linha.querySelector('[data-limpar]').disabled = !atalhos[a];
+  }
+}
+let gravandoAtalho = null;
+function pararGravacaoAtalho() {
+  if (!gravandoAtalho) return;
+  gravandoAtalho.linha.classList.remove('gravando');
+  removeEventListener('keydown', gravandoAtalho.ouvir, true);
+  gravandoAtalho = null;
+  renderAtalhos();
+}
+function gravarAtalho(linha) {
+  pararGravacaoAtalho();
+  const a = linha.dataset.atalho;
+  linha.classList.add('gravando');
+  linha.querySelector('kbd').textContent = 'aperte a combinação… (Esc cancela)';
+  const ouvir = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') return pararGravacaoAtalho();
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+    const combo = comboDoEvento(e);
+    if (!combo) { linha.querySelector('kbd').textContent = 'use Ctrl/Alt + tecla, ou uma tecla F'; return; }
+    const repetido = Object.entries(atalhos).find(([k, v]) => k !== a && k !== 'v' && v === combo);
+    if (repetido) { linha.querySelector('kbd').textContent = `já usado em "${NOMES_ATALHO[repetido[0]]}"`; return; }
+    pararGravacaoAtalho();
+    if (arriscado(combo) && !confirm(`${nomeAtalho(combo)} é uma combinação que muitos jogos usam (agachar, correr, andar…). Se apertar no jogo, vai ${a === 'clipe' ? 'salvar um clipe' : 'mutar você'}.\n\nUsar mesmo assim?`)) return;
+    atalhos[a] = combo;
+    salvarAtalhos();
+  };
+  gravandoAtalho = { linha, ouvir };
+  addEventListener('keydown', ouvir, true);
+}
+$('#atalhos-globais')?.addEventListener('click', (e) => {
+  const linha = e.target.closest('.linha-atalho');
+  if (!linha) return;
+  if (e.target.closest('[data-gravar]')) gravarAtalho(linha);
+  if (e.target.closest('[data-limpar]')) { pararGravacaoAtalho(); atalhos[linha.dataset.atalho] = ''; salvarAtalhos(); }
+});
+// quando um atalho global dispara, a pessoa fica sabendo (e sabe qual tecla foi)
+desk.aoAtalho?.((acao) => {
+  if (acao === 'clipe') { if (typeof salvarClipe === 'function') salvarClipe(); return; }
+  if (!voz.canal) return;
+  if (acao === 'mudo') alternarMudo();
+  if (acao === 'surdo') alternarSurdo();
+  const estadoTxt = acao === 'mudo' ? (voz.mudo ? 'Microfone mutado' : 'Microfone ligado') : (voz.surdo ? 'Áudio desligado (surdo)' : 'Voltou a ouvir');
+  mostrarToastSom(`⌨️ ${estadoTxt} pelo atalho <kbd>${esc(nomeAtalho(atalhos[acao]))}</kbd>`);
+});
+embrulhar('abrirConfig', (orig) => async function (...a) { const r = await orig.apply(this, a); renderAtalhos(); return r; });
+aplicarAtalhos();

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Resencord</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #313338; color: #dbdee1; font: 16px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; box-sizing: border-box; }
+  h1 { font-size: 20px; margin: 0; color: #f2f3f5; }
+  p { margin: 0; color: #949ba4; }
+  button { background: #5865f2; color: #fff; border: 0; border-radius: 8px; padding: 12px 22px; font-size: 16px; }
+</style>
+<h1>Sem conexão com o Resencord</h1>
+<p>Confira sua internet. Tentando de novo sozinho…</p>
+<button onclick="location.replace('https://resencord.duckdns.org/')">Tentar agora</button>
+<script>setInterval(() => { if (navigator.onLine) location.replace('https://resencord.duckdns.org/'); }, 8000);</script>
+</html>

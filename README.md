@@ -34,7 +34,8 @@ Um "Discord" só da sua turma: canais de texto, salas de voz e compartilhamento 
 - **Dispositivos de áudio:** dá pra escolher o microfone e a saída (fone ou caixa de som) e trocar no meio da call. Tem medidor pra testar o microfone e botão pra testar o som. Atalho: botão direito no ícone do microfone ou do fone.
 - **Tela:** até 1080p/60fps, com áudio, e tela cheia.
 - **Atualização automática:** você manda a versão nova pro GitHub e em até 3 minutos ela está no ar pra todo mundo. O app de cada pessoa recarrega sozinho na hora. Quem estiver em call cai por alguns segundos e volta sozinho pra mesma sala. (Pra esperar a call acabar antes de atualizar, coloque `ESPERAR_CALL=1` no `/etc/resencord.env`.)
-- **Instala como app:** no Chrome/Edge, use o ícone "Instalar" na barra de endereço. No Android, "Adicionar à tela inicial". No iPhone, Compartilhar → "Adicionar à Tela de Início".
+- **App de Android:** baixe o [Resencord.apk](https://github.com/FogzDEV/resencord/releases/download/android/Resencord.apk) no celular e instale. Gavetas de canais e membros (deslize o dedo), botão voltar, call continua com a tela apagada (aviso fixo "Na call"), alto-falante/auricular e notificação de mensagem nova enquanto o app está aberto em segundo plano. O app abre o site, então as novidades chegam sozinhas; o APK é gerado pela pasta `celular/`.
+- **Instala como app:** no Chrome/Edge, use o ícone "Instalar" na barra de endereço. No iPhone, Compartilhar → "Adicionar à Tela de Início".
 
 O servidor não usa nenhuma biblioteca externa: só precisa do Node.js 18 ou mais novo.
 
@@ -45,7 +46,7 @@ Além do site, tem um app de Windows com instalador: **[Resencord-Setup.exe](htt
 O app abre o mesmo Resencord numa janela própria, então o chat e a call atualizam sozinhos junto com o servidor. Além disso, ele tem:
 - **Escolher a tela:** uma janela própria pra escolher a tela ou a janela a transmitir, com miniaturas.
 - **Som do PC na transmissão:** dá pra mandar o som do jogo ou do filme junto. Se alguém ouvir eco da própria voz, desmarque a opção.
-- **Atalhos dentro do jogo:** **Ctrl+Shift+M** (silenciar), **Ctrl+Shift+D** (ensurdecer) e **Ctrl+Shift+X** (salvar clipe) funcionam mesmo com o jogo em primeiro plano. A tecla do aperte-para-falar também.
+- **Atalhos dentro do jogo:** em Configurações → Voz → *Atalhos globais* você escolhe as teclas pra silenciar, ensurdecer e salvar clipe (funcionam com o jogo em primeiro plano). Silenciar e ensurdecer vêm desligados: o antigo Ctrl+Shift+M era agachar + correr em muito jogo e mutava a pessoa sem querer. Quando um atalho global muta, aparece um aviso dizendo qual tecla foi. A tecla do aperte-para-falar também funciona dentro do jogo.
 - **Jogando agora:** o app vê qual jogo está aberto e mostra "Jogando X" embaixo do seu nome. Reconhece jogos da Steam, Epic, Riot, Xbox, EA, Ubisoft e GOG, além de uma lista de jogos populares. Dá pra desligar em Configurações → Voz.
 - **Bandeja do sistema:** fechar a janela deixa o app rodando perto do relógio. Pelo menu de lá dá pra marcar "Iniciar com o Windows".
 - **Notificações:** aviso de mensagem nova, o ícone pisca e ganha a **bolinha vermelha com o número de menções** na barra de tarefas.
@@ -173,6 +174,6 @@ Pra liberar pros amigos sem servidor, use o túnel grátis da Cloudflare: `cloud
 
 - Na call, cada pessoa manda o áudio (e a tela) direto pra cada uma das outras. Funciona bem com **até umas 6 a 8 pessoas por sala**. Quem compartilha em 1080p precisa de uns 4 Mbps de upload **por pessoa assistindo**. Se travar, use 720p.
 - Áudio da tela: no Chrome/Edge, marque "Compartilhar áudio" na hora de escolher a tela.
-- Celular: chat e call funcionam, mas os navegadores de celular não deixam compartilhar a tela.
+- Celular: chat e call funcionam, mas o Android/iPhone não deixam compartilhar a tela por um site ou WebView. Notificação com o app totalmente fechado precisaria de Firebase (não configurado).
 - O histórico guarda as últimas 3000 mensagens por canal.
 - Assistir junto usa o player do YouTube; vídeos em que o dono bloqueou a reprodução fora do YouTube não tocam.

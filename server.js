@@ -867,9 +867,57 @@ const listaSons = () => [...SONS_PADRAO, ...arqSons.dados.lista];
 const avisarSons = () => transmitir({ t: 'sons', sons: listaSons() });
 
 // ---- assistir junto
+const MAX_FILA = 200;
+const RE_LISTA_YT = /^[A-Za-z0-9_-]{10,64}$/;
 function estadoAssistir(canal) {
   const s = assistindo.get(canal);
-  return s ? { ...s } : null;
+  if (!s) return null;
+  const { buscandoTitulos, ...r } = s;
+  return { ...r, fila: s.fila.map(({ video, titulo, por }) => ({ video, titulo, por })) };
+}
+// títulos dos vídeos (oEmbed), com cache pra não perguntar de novo a cada playlist
+const titulosYT = new Map();
+async function tituloYT(video) {
+  if (titulosYT.has(video)) return titulosYT.get(video);
+  let titulo = '';
+  try { titulo = (await previaDe('https://www.youtube.com/watch?v=' + video))?.titulo || ''; } catch { /* sem título */ }
+  if (titulosYT.size > 3000) titulosYT.delete(titulosYT.keys().next().value);
+  if (titulo) titulosYT.set(video, titulo);
+  return titulo;
+}
+// preenche os títulos que faltam (o atual e os primeiros da fila), avisando a sala no fim
+async function completarTitulos(canal) {
+  const s = assistindo.get(canal);
+  if (!s || s.buscandoTitulos) return;
+  s.buscandoTitulos = true;
+  try {
+    let mudou = false;
+    for (let volta = 0; volta < 60; volta++) {
+      const atual = assistindo.get(canal);
+      if (atual !== s) return;
+      const alvo = !s.titulo ? s : s.fila.slice(0, 50).find((f) => !f.titulo && !f.semTitulo);
+      if (!alvo) break;
+      const t = await tituloYT(alvo.video);
+      if (t) { alvo.titulo = t; mudou = true; } else if (alvo === s) { s.titulo = 'YouTube'; } else alvo.semTitulo = true;
+      if (mudou && volta % 10 === 9) { transmitirSala(canal, { t: 'assistir', canal, estado: estadoAssistir(canal), agora: Date.now() }); mudou = false; }
+    }
+    if (mudou) transmitirSala(canal, { t: 'assistir', canal, estado: estadoAssistir(canal), agora: Date.now() });
+  } finally { s.buscandoTitulos = false; }
+}
+// plano B quando o navegador não conseguiu ler a playlist: pega os ids na página da playlist
+async function videosDaPlaylist(lista) {
+  const r = await baixar('https://www.youtube.com/playlist?list=' + encodeURIComponent(lista), 4 * 1024 * 1024);
+  const html = r.corpo.toString('utf8');
+  const ids = [];
+  for (const m of html.matchAll(/"playlistVideoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/g)) if (!ids.includes(m[1])) ids.push(m[1]);
+  if (!ids.length) for (const m of html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) if (!ids.includes(m[1])) ids.push(m[1]);
+  const titulo = desescapar(/<meta property="og:title" content="([^"]*)"/.exec(html)?.[1] || '').slice(0, 200);
+  return { ids: ids.slice(0, MAX_FILA), titulo };
+}
+function videosValidos(lista) {
+  if (!Array.isArray(lista)) return [];
+  const vistos = new Set();
+  return lista.filter((v) => typeof v === 'string' && RE_YT.test(v) && !vistos.has(v) && vistos.add(v)).slice(0, MAX_FILA);
 }
 function limparSalasVazias() {
   const ocupadas = new Set([...conectados.values()].map((c) => c.voz).filter(Boolean));
@@ -1347,26 +1395,71 @@ function novaConexao(conn) {
         avisarSons();
         break;
       }
-      // ---- assistir junto (YouTube sincronizado na sala de voz)
+      // ---- assistir junto (YouTube sincronizado na sala de voz, com fila/playlist)
       case 'assistir': {
         if (!eu.voz) return;
         const canal = eu.voz;
         const pos = Math.max(0, Math.min(Number(m.pos) || 0, 24 * 3600));
         let s = assistindo.get(canal);
-        if (m.acao === 'abrir') {
-          if (typeof m.video !== 'string' || !RE_YT.test(m.video)) return;
-          s = { video: m.video, titulo: '', tocando: true, pos, ts: Date.now(), por: conta.id };
+        const lista = typeof m.lista === 'string' && RE_LISTA_YT.test(m.lista) ? m.lista : null;
+        const tituloLista = str(m.tituloLista, 200);
+        const avisarSala = (extra = {}) => transmitirSala(canal, { t: 'assistir', canal, estado: estadoAssistir(canal), agora: Date.now(), uid: conta.id, acao: m.acao, ...extra });
+        const tocarAgora = (video, fila, inicio = 0) => {
+          s = { video, titulo: titulosYT.get(video) || '', tocando: true, pos: inicio, ts: Date.now(), por: conta.id, fila, lista: lista ? { id: lista, titulo: tituloLista } : null };
           assistindo.set(canal, s);
-          previaDe('https://www.youtube.com/watch?v=' + m.video).then((p) => {
-            const atual = assistindo.get(canal);
-            if (p?.titulo && atual && atual.video === m.video) { atual.titulo = p.titulo; transmitirSala(canal, { t: 'assistir', canal, estado: estadoAssistir(canal), agora: Date.now() }); }
-          }).catch(() => {});
-        } else if (!s) return;
-        else if (m.acao === 'play') Object.assign(s, { tocando: true, pos, ts: Date.now() });
+        };
+        const itens = (ids) => ids.map((video) => ({ video, titulo: titulosYT.get(video) || '', por: conta.id }));
+        if (m.acao === 'abrir' || m.acao === 'enfileirar') {
+          let videos = videosValidos(m.videos);
+          if (!videos.length && typeof m.video === 'string' && RE_YT.test(m.video)) videos = [m.video];
+          if (!videos.length && lista) {
+            // o navegador não leu a playlist: o servidor tenta (no máximo uma a cada 5 s por pessoa)
+            if (Date.now() - (eu.ultimaPlaylist || 0) < 5000) return;
+            eu.ultimaPlaylist = Date.now();
+            videosDaPlaylist(lista).then(({ ids, titulo }) => {
+              if (!ids.length) return responder({ t: 'aviso', msg: 'Não consegui abrir essa playlist (privada ou vazia?).' });
+              if (eu.voz !== canal || conn.fechado) return;
+              conn.onmessage({ ...m, videos: ids, tituloLista: m.tituloLista || titulo });
+            }).catch(() => responder({ t: 'aviso', msg: 'Não consegui abrir essa playlist.' }));
+            return;
+          }
+          if (!videos.length) return;
+          if (m.acao === 'abrir' || !s) {
+            // uma playlist nova substitui a fila; um vídeo só troca o atual e mantém a fila
+            const antes = s;
+            const fila = videos.length > 1 ? itens(videos.slice(1)) : (antes?.fila || []).filter((f) => f.video !== videos[0]);
+            tocarAgora(videos[0], fila, m.acao === 'abrir' ? pos : 0);
+            if (videos.length === 1 && !lista && fila.length && antes?.lista) s.lista = antes.lista;
+          } else {
+            const ja = new Set([s.video, ...s.fila.map((f) => f.video)]);
+            s.fila.push(...itens(videos.filter((v) => !ja.has(v))).slice(0, Math.max(0, MAX_FILA - s.fila.length)));
+            if (lista && !s.lista) s.lista = { id: lista, titulo: tituloLista };
+          }
+          completarTitulos(canal);
+          avisarSala({ qtd: videos.length });
+          break;
+        }
+        if (!s) return;
+        if (m.acao === 'play') Object.assign(s, { tocando: true, pos, ts: Date.now() });
         else if (m.acao === 'pause') Object.assign(s, { tocando: false, pos, ts: Date.now() });
         else if (m.acao === 'seek') Object.assign(s, { pos, ts: Date.now() });
         else if (m.acao === 'fechar') { assistindo.delete(canal); s = null; }
-        else return;
+        else if (m.acao === 'proximo') {
+          // "de" = o vídeo que acabou: quando todo mundo avisa ao mesmo tempo, só o primeiro pula
+          if (typeof m.de === 'string' && m.de !== s.video) return;
+          const prox = s.fila.shift();
+          if (!prox) { if (m.auto) { Object.assign(s, { tocando: false, pos: Math.max(s.pos, pos), ts: Date.now() }); } else return; }
+          else Object.assign(s, { video: prox.video, titulo: prox.titulo, tocando: true, pos: 0, ts: Date.now(), por: prox.por });
+          completarTitulos(canal);
+        } else if (m.acao === 'tocar-item' || m.acao === 'remover-item') {
+          const i = Number(m.i);
+          if (!Number.isInteger(i) || i < 0 || i >= s.fila.length || s.fila[i].video !== m.video) return;
+          const [item] = s.fila.splice(i, 1);
+          if (m.acao === 'tocar-item') Object.assign(s, { video: item.video, titulo: item.titulo, tocando: true, pos: 0, ts: Date.now(), por: item.por });
+        } else if (m.acao === 'limpar-fila') { s.fila = []; s.lista = null; }
+        else if (m.acao === 'embaralhar') {
+          for (let i = s.fila.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [s.fila[i], s.fila[j]] = [s.fila[j], s.fila[i]]; }
+        } else return;
         transmitirSala(canal, { t: 'assistir', canal, estado: estadoAssistir(canal), agora: Date.now(), uid: conta.id, acao: m.acao });
         break;
       }

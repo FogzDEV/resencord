@@ -26,6 +26,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
+      - name: Testar a detecção de jogos
+        run: node teste-jogos.js
       - run: npx electron-builder --win --publish never
       - name: Conferir o módulo do aperte-para-falar
         shell: bash
