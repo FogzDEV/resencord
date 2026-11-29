@@ -1219,10 +1219,11 @@ const ARQUIVOS_SFX = {
   msg: ['mensagem', 0.9], dm: ['mensagem', 1], mencao: ['mensagem', 1.15],
   tela_on: ['tela_on', 1], tela_outro: ['tela_on', 0.7], tela_off: ['tela_off', 0.9],
 };
+const VERSAO_SFX = '91424564'; // muda quando os arquivos mudam (nada de cache velho)
 const arquivosCache = new Map();
 function carregarArquivoSfx(nome) {
   if (arquivosCache.has(nome)) return arquivosCache.get(nome);
-  const p = fetch(`/sons/efeitos/${nome}.mp3`)
+  const p = fetch(`/sons/efeitos/${nome}.mp3?v=${VERSAO_SFX}`)
     .then((r) => (r.ok ? r.arrayBuffer() : null))
     // decodifica num contexto próprio: criar o contexto principal antes de um clique o deixaria travado ("suspended")
     .then((b) => (b ? new OfflineAudioContext(2, 1, 48000).decodeAudioData(b) : null))
