@@ -125,6 +125,7 @@
             <span class="ponto-rec"></span> Gravando <b id="grav-tempo">0:00</b>
             <span class="dica-grav" id="grav-dica">Solte pra enviar. Arraste pra fora pra cancelar.</span>
           </div>
+          <div id="barra-lento" class="barra-lento" hidden></div>
           <form id="form-msg" class="compositor">
             <button type="button" id="btn-anexo" class="icone anexo" title="Enviar arquivo, criar enquete ou evento" data-icone="mais"></button>
             <input type="file" id="in-arquivo" multiple hidden>
@@ -298,6 +299,23 @@
         </div>
         <small>Gerar outro código invalida o anterior. Quem já tem conta continua entrando normalmente.</small>
         <div id="adm-membros" class="adm-membros"></div>
+        <div class="adm-spam" id="adm-spam">
+          <h4>🛡️ Anti-spam</h4>
+          <label class="check"><input type="checkbox" id="spam-ativo"> Bloquear flood, mensagens repetidas e menções em massa</label>
+          <div class="spam-campos">
+            <label>Máximo de <input type="number" id="spam-msgs" min="2" max="50"> mensagens a cada <input type="number" id="spam-segundos" min="2" max="120"> segundos</label>
+            <label>Bloquear a mesma mensagem na <input type="number" id="spam-repetidas" min="2" max="20">ª vez em 1 minuto</label>
+            <label>Bloquear mensagem com <input type="number" id="spam-mencoes" min="2" max="50"> menções ou mais</label>
+            <label>Máximo de <input type="number" id="spam-linhas" min="5" max="500"> linhas por mensagem</label>
+            <label>Contas novas só mandam links depois de <input type="number" id="spam-links" min="0" max="1440"> min <small>(0 = sem limite)</small></label>
+            <label>Castigo automático: <input type="number" id="spam-castigo" min="10" max="3600"> s <small>(dobra a cada reincidência)</small></label>
+          </div>
+          <small>Quem passa do limite 3 vezes em 10 minutos é silenciado(a) no chat automaticamente: não manda mensagem, reação nem som. Admins não são silenciados.</small>
+          <h4>🐢 Modo lento por canal</h4>
+          <div id="spam-lento" class="spam-lento"></div>
+          <h4>🔇 Silenciados agora</h4>
+          <div id="spam-castigados" class="spam-castigados"></div>
+        </div>
         <div class="adm-backup">
           <button type="button" class="btn pequeno" id="adm-backup">Baixar backup</button>
           <small>Mensagens, contas e configurações (sem os arquivos enviados). O servidor também guarda um backup por dia dos últimos 14 dias.</small>
@@ -327,5 +345,6 @@
   <script src="/extras.js"></script>
   <script src="/novidades.js"></script>
   <script src="/celular.js"></script>
+  <script src="/moderacao.js"></script>
 </body>
 </html>

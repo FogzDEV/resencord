@@ -992,3 +992,30 @@ kbd { background: var(--bg-3); border: 1px solid #3f4147; border-bottom-width: 2
   #btn-alto-falante.ativo { background: var(--acento); color: #fff; }
   #toast-som { bottom: calc(96px + env(safe-area-inset-bottom, 0)); }
 }
+
+/* moderação: modo lento, silenciado, painel anti-spam */
+.barra-lento { font-size: 13px; color: var(--texto-fraco); padding: 4px 6px 6px; }
+.barra-lento.esperando { color: var(--amarelo, #f0b232); font-weight: 600; }
+body.castigado .compositor { opacity: .7; }
+body.castigado .compositor textarea::placeholder { color: var(--vermelho); }
+.adm-spam { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; padding: 12px; border-radius: var(--raio); background: var(--bg-3); }
+.adm-spam h4 { margin: 6px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: .02em; color: var(--texto-fraco); }
+.spam-campos { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.spam-campos label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.spam-campos input[type=number] { width: 64px; padding: 4px 6px; }
+.spam-campos input:disabled { opacity: .5; }
+.spam-lento { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; font-size: 14px; }
+.spam-lento label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.spam-lento select { padding: 4px 6px; }
+.spam-castigados { display: flex; flex-direction: column; gap: 4px; }
+.castigo-tempos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.castigo-explica { margin: 0; color: var(--texto-fraco); font-size: 14px; }
+@media (max-width: 700px) { .castigo-tempos { grid-template-columns: repeat(2, 1fr); } }
+.adm-spam { background: rgba(0,0,0,.14); border: 1px solid var(--bg-3); }
+.dialogo .adm-spam label { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--texto); }
+.dialogo .adm-spam .spam-lento label { justify-content: space-between; flex-wrap: nowrap; }
+.dialogo .adm-spam input[type=number] { width: 70px; padding: 5px 8px; font-size: 14px; text-align: center; }
+.dialogo .adm-spam select { width: auto; padding: 5px 8px; font-size: 14px; }
+.dialogo .adm-spam small { margin: 0; }
+.dialogo .castigo-tempos label { flex-direction: row; align-items: center; font-size: 14px; font-weight: 400; text-transform: none; color: var(--texto); }
+body.castigado .compositor button { pointer-events: none; opacity: .45; }
