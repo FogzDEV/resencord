@@ -45,6 +45,13 @@ jobs:
           git clone -q --depth 1 --branch "$RNNOISE_TAG" https://github.com/xiph/rnnoise.git /tmp/rnnoise
           cd /tmp/rnnoise
           echo "RNNoise $RNNOISE_TAG, commit $(git rev-parse HEAD)"
+          sed -n 30,60p src/vec.h
+          # a v0.2 inclui "os_support.h" (do Opus) no caminho sem SSE/AVX/NEON, mas o arquivo não veio na versão.
+          # Pra WebAssembly é esse o caminho: cria o cabeçalho com as definições padrão do Opus (mesma licença BSD).
+          if [ ! -f src/os_support.h ]; then
+            echo "src/os_support.h não veio na $RNNOISE_TAG: criando"
+            cp "$GITHUB_WORKSPACE/rnnoise/os_support.h" src/os_support.h
+          fi
           ./autogen.sh
           emconfigure ./configure --disable-examples --disable-doc --disable-shared --enable-static CFLAGS="-O3 -msimd128 -DNDEBUG"
           emmake make -j4
