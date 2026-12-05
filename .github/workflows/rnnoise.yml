@@ -57,7 +57,7 @@ jobs:
           emmake make -j4
           ls -la .libs
           emcc -O3 -msimd128 .libs/librnnoise.a -o /tmp/rnnoise.wasm \
-            -sSTANDALONE_WASM --no-entry -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 \
+            -sSTANDALONE_WASM --no-entry -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=2MB \
             -sEXPORTED_FUNCTIONS=_rnnoise_create,_rnnoise_destroy,_rnnoise_process_frame,_rnnoise_get_frame_size,_malloc,_free
           ls -la /tmp/rnnoise.wasm
       - name: Testar com fala + ruído
