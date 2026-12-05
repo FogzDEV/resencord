@@ -10,8 +10,9 @@
  * - Trabalha em quadros de 480 amostras (10 ms a 48 kHz; o contexto do microfone roda a 48 kHz).
  * - Além de limpar o som, a rede diz a "chance de ter voz" em cada quadro. Com "forca" > 0, os quadros
  *   sem voz são silenciados por completo (igual ao Discord, que deixa silêncio total entre as falas).
- *   Olha um quadro pra frente pra não comer o começo das palavras e segura 200 ms depois da fala.
- * - Atraso total: 2 quadros (20 ms), sempre o mesmo (ligado ou desligado), pra não dar estalo ao trocar.
+ *   A chance de voz que a rede devolve já é de um trecho mais novo que o som que sai (a rede tem ~20 ms
+ *   de atraso próprio), então o começo das palavras não é comido; depois da fala segura 200 ms.
+ * - Atraso: 1 quadro aqui (10 ms) + o da rede, sempre o mesmo (ligado ou desligado), pra não dar estalo.
  */
 const QUADRO = 480;
 const ESCALA = 32768; // o RNNoise espera amostras na escala de 16 bits
@@ -93,13 +94,10 @@ class SupressorIA extends AudioWorkletProcessor {
     this.ent = new Float32Array(QUADRO);
     this.nEnt = 0;
     this.limpo = new Float32Array(QUADRO); // quadro que acabou de sair da rede
-    this.pendente = new Float32Array(QUADRO); // quadro anterior, esperando o próximo pra decidir o corte
-    this.vadPendente = 1;
-    this.temPendente = false;
-    // fila de saída (anel): começa com 2 quadros de silêncio (um de juntar amostras, outro do quadro pendente)
+    // fila de saída (anel): começa com 1 quadro de silêncio (o tempo de juntar 480 amostras)
     this.anel = new Float32Array(QUADRO * 8);
     this.lerPos = 0;
-    this.escPos = QUADRO * 2;
+    this.escPos = QUADRO;
     this.ganho = 1;
     this.segurar = 0;
     this.tempoTotal = 0;
@@ -135,22 +133,14 @@ class SupressorIA extends AudioWorkletProcessor {
     } else {
       this.limpo.set(this.ent);
     }
-    if (this.temPendente) {
-      let alvo = 1;
-      if (ativo && this.motor && forca > 0.001) {
-        const limiar = 0.1 + 0.75 * forca; // forca 0,5 -> chance de voz de 47%
-        if (Math.max(this.vadPendente, vad) >= limiar) this.segurar = 20; // 200 ms depois da última voz
-        else if (this.segurar > 0) this.segurar--;
-        alvo = this.segurar > 0 ? 1 : 0;
-      }
-      this.empurrar(this.pendente, alvo);
+    let alvo = 1;
+    if (ativo && this.motor && forca > 0.001) {
+      const limiar = 0.1 + 0.75 * forca; // forca 0,5 -> chance de voz de 47%
+      if (vad >= limiar) this.segurar = 20; // 200 ms depois da última voz
+      else if (this.segurar > 0) this.segurar--;
+      alvo = this.segurar > 0 ? 1 : 0;
     }
-    // o limpo vira o pendente
-    const t = this.pendente;
-    this.pendente = this.limpo;
-    this.limpo = t;
-    this.vadPendente = vad;
-    this.temPendente = true;
+    this.empurrar(this.limpo, alvo);
   }
 
   process(entradas, saidas, p) {

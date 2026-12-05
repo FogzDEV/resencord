@@ -58,7 +58,7 @@ const rms = (a, ini = 0, fim = a.length) => { let s = 0; for (let i = ini; i < f
 const db = (x) => 20 * Math.log10(x + 1e-12);
 let aleat = 12345;
 const ruido = () => { aleat = (aleat * 1103515245 + 12345) & 0x7fffffff; return aleat / 0x7fffffff * 2 - 1; };
-const ATRASO = 960;
+const ATRASO = 480;
 
 if (extra === '--simulado') {
   // seno alto (a "IA" de mentira diz que é voz) e depois silêncio
@@ -68,7 +68,7 @@ if (extra === '--simulado') {
   let r = rodar(sinal, { ativo: 1, forca: 0 });
   for (let i = ATRASO; i < SR; i++) assert.ok(Math.abs(r.saida[i] - 0.5 * sinal[i - ATRASO]) < 1e-4, `atraso/valor errado na amostra ${i}`);
   for (let i = 0; i < ATRASO; i++) assert.strictEqual(r.saida[i], 0);
-  console.log('ok: saída = rede(entrada) com 20 ms de atraso exato');
+  console.log('ok: saída = rede(entrada) com 10 ms de atraso exato (mais o da rede)');
   r = rodar(sinal, { ativo: 0 });
   for (let i = ATRASO; i < n; i++) assert.ok(Math.abs(r.saida[i] - sinal[i - ATRASO]) < 1e-6, `desligado deveria passar igual (amostra ${i})`);
   console.log('ok: desligado passa o som igual, com o mesmo atraso');
@@ -154,10 +154,17 @@ const r2 = rodar(sujo, { ativo: 1, forca: 0.5 }).saida;
 const ruidoCorte = db(rms(r2, SR / 2 + melhor.lag, pre - 1000 + melhor.lag));
 const falaCorte = correl(limpo, r2, melhor.lag, pre + 3000, pre + fala.length);
 console.log(`com corte entre falas (força 50): ruído ${ruidoCorte.toFixed(1)} dBFS, parecido com a fala ${falaCorte.toFixed(3)}`);
+// ruído alto (-26 dBFS, perto do volume da fala): aqui a limpeza tem que deixar a fala MAIS parecida com a limpa
+const sujoAlto = new Float32Array(n);
+for (let i = 0; i < n; i++) { sujoAlto[i] = limpo[i] + 0.05 * ruido(); const k = i % 7200; if (k < 240) sujoAlto[i] += 0.4 * Math.exp(-k / 40) * ruido(); }
+const altoSai = rodar(sujoAlto, { ativo: 1, forca: 0 }).saida;
+const cAltoAntes = correl(limpo, sujoAlto, 0, pre + 3000, pre + fala.length);
+const cAltoDepois = correl(limpo, altoSai, melhor.lag, pre + 3000, pre + fala.length);
+console.log(`ruído alto: parecido com a fala limpa antes ${cAltoAntes.toFixed(3)} -> depois ${cAltoDepois.toFixed(3)}; ruído sozinho ${db(rms(sujoAlto, SR / 2, pre - 1000)).toFixed(1)} -> ${db(rms(altoSai, SR / 2 + melhor.lag, pre - 1000 + melhor.lag)).toFixed(1)} dBFS`);
 assert.ok(ruidoAntes - ruidoDepois >= 12, 'deveria cortar pelo menos 12 dB do ruído sozinho');
-assert.ok(melhor.c >= cSujo, 'a fala deveria ficar mais parecida com a limpa (ou igual), não pior');
-assert.ok(melhor.c >= 0.6, 'a fala deveria continuar inteligível (correlação >= 0,6)');
-assert.ok(falaCorte >= 0.55, 'o corte entre falas não pode comer a fala');
+assert.ok(melhor.c >= 0.9, 'com ruído baixo a fala tem que sair praticamente igual (correlação >= 0,9)');
+assert.ok(cAltoDepois > cAltoAntes, 'com ruído alto a fala tem que ficar mais limpa que antes');
+assert.ok(falaCorte >= 0.9, 'o corte entre falas não pode comer a fala');
 assert.ok(ruidoCorte < -70, 'com o corte, o ruído entre falas deveria sumir');
 assert.ok(msQuadro < 3, 'muito lento pra tempo real');
 fs.mkdirSync(path.join(__dirname, 'saida'), { recursive: true });
@@ -171,4 +178,6 @@ const escreverWav = (arq, s) => {
 escreverWav(path.join(__dirname, 'saida', 'antes.wav'), sujo);
 escreverWav(path.join(__dirname, 'saida', 'depois.wav'), saida);
 escreverWav(path.join(__dirname, 'saida', 'depois-com-corte.wav'), r2);
+escreverWav(path.join(__dirname, 'saida', 'ruido-alto-antes.wav'), sujoAlto);
+escreverWav(path.join(__dirname, 'saida', 'ruido-alto-depois.wav'), altoSai);
 console.log('RNNOISE: TUDO OK');
