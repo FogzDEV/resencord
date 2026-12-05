@@ -1709,6 +1709,7 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg',
   '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.weba': 'audio/webm', '.mp4': 'video/mp4', '.m4v': 'video/mp4',
   '.webm': 'video/webm', '.mov': 'video/quicktime', '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm', '.json': 'application/json; charset=utf-8',
 };
 // arquivos enviados que o navegador pode mostrar; o resto sempre baixa (nunca roda como página do site)
 const INLINE_SEGURO = new Set(['.png', '.jpg', '.gif', '.webp', '.mp3', '.ogg', '.oga', '.opus', '.wav', '.m4a', '.aac', '.flac', '.weba', '.mp4', '.m4v', '.webm', '.mov', '.pdf', '.txt']);
@@ -1725,6 +1726,12 @@ function servirArquivo(req, res, base, rel, ehUpload) {
       'Accept-Ranges': 'bytes',
       'Cache-Control': ehUpload ? 'public, max-age=31536000, immutable' : 'no-cache',
     };
+    // arquivos do app: o navegador pergunta se mudou e, se não mudou, não baixa de novo (ex: a IA de ruído, ~MB)
+    if (!ehUpload) {
+      const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+      cab.ETag = etag;
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304, cab); return res.end(); }
+    }
     if (ehUpload) {
       if (!INLINE_SEGURO.has(ext)) { cab['Content-Type'] = 'application/octet-stream'; cab['Content-Disposition'] = 'attachment'; }
       if (ext !== '.pdf') cab['Content-Security-Policy'] = 'sandbox';

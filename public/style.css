@@ -1019,3 +1019,8 @@ body.castigado .compositor textarea::placeholder { color: var(--vermelho); }
 .dialogo .adm-spam small { margin: 0; }
 .dialogo .castigo-tempos label { flex-direction: row; align-items: center; font-size: 14px; font-weight: 400; text-transform: none; color: var(--texto); }
 body.castigado .compositor button { pointer-events: none; opacity: .45; }
+
+/* supressor de ruído com IA */
+.bloco-ruido { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 2px solid var(--bg-3); }
+.ia-status.ok { color: var(--verde, #23a55a); }
+.ia-status.erro { color: #fa777c; }

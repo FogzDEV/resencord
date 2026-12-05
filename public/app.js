@@ -83,6 +83,9 @@ const cfg = {
   saida: localStorage.getItem('saida') || '',
   portao: Number(localStorage.getItem('portao') ?? 40),
   supressao: Number(localStorage.getItem('supressao') ?? 60), // supressor espectral do Resencord (0 = desligado)
+  // supressor de ruído: 'ia' (RNNoise, igual ao Discord), 'classico' (espectral) ou 'off'
+  modoRuido: localStorage.getItem('modoRuido') || (localStorage.getItem('supressao') === '0' ? 'off' : 'ia'),
+  forcaIA: Number(localStorage.getItem('forcaIA') ?? 50), // 0 = só limpa | 100 = silêncio total fora da fala
   portaoAuto: localStorage.getItem('portaoAuto') === '1',
   antiClique: localStorage.getItem('antiClique') !== '0',
   ruido: localStorage.getItem('ruido') !== '0',
@@ -1071,6 +1074,31 @@ function textoPortao() {
   const nivel = cfg.portao < 35 ? 'Leve' : cfg.portao < 70 ? 'Médio' : 'Forte';
   return `${nivel} (corta abaixo de ${Math.round(parametrosPortao().limiar)} dB)`;
 }
+function textoForcaIA() {
+  if (!cfg.forcaIA) return 'não cortar (só limpa a voz)';
+  return cfg.forcaIA < 35 ? `leve (${cfg.forcaIA})` : cfg.forcaIA < 75 ? `médio (${cfg.forcaIA})` : `forte (${cfg.forcaIA})`;
+}
+function renderModoRuido() {
+  const m = cfg.modoRuido;
+  $('#sel-modo-ruido').value = m;
+  $('#bloco-ia').hidden = m !== 'ia';
+  $('#bloco-classico').hidden = m !== 'classico';
+  $('#rng-forca-ia').value = cfg.forcaIA;
+  $('#txt-forca-ia').textContent = textoForcaIA();
+  const st = $('#txt-ia-status');
+  st.hidden = m !== 'ia';
+  st.className = 'dica ia-status ' + (ia.estado === 'ok' ? 'ok' : ia.estado === 'erro' ? 'erro' : '');
+  st.textContent = ia.estado === 'ok' ? `✓ IA ligada${ia.ms ? ` (usa ${Math.max(1, Math.round(ia.ms * 10))}% de um núcleo do processador)` : ''}`
+    : ia.estado === 'erro' ? `A IA não funcionou neste aparelho (${ia.erro || 'erro'}). Usando o supressor clássico no lugar.`
+      : ia.estado === 'carregando' ? 'Carregando a IA…' : 'A IA liga quando você entra numa call ou testa o microfone.';
+}
+function salvarModoRuido() {
+  localStorage.setItem('modoRuido', cfg.modoRuido);
+  localStorage.setItem('forcaIA', String(cfg.forcaIA));
+  renderModoRuido();
+  aplicarPortao(voz.mic);
+  if (testeMic) aplicarPortao(testeMic.stream);
+}
 function textoSupressao() {
   if (!cfg.supressao) return 'desligada';
   return cfg.supressao < 35 ? `leve (${cfg.supressao})` : cfg.supressao < 75 ? `média (${cfg.supressao})` : `forte (${cfg.supressao})`;
@@ -1263,8 +1291,29 @@ function restricoesMic() {
   };
 }
 
-// ---- filtro de ruído (AudioWorklet em /portao-ruido.js)
-let workletCarregado = null;
+// ---- filtro de ruído (AudioWorklets em /portao-ruido.js e /rnnoise-worklet.js)
+// A IA (RNNoise) só funciona a 48 kHz: se a placa de som roda em outra taxa (44,1 kHz é comum no Windows),
+// o microfone ganha um contexto de áudio próprio de 48 kHz (o navegador converte sozinho).
+function contextoMic() {
+  const ctx = contexto();
+  if (ctx.sampleRate === 48000) return ctx;
+  if (!voz.ctxMic || voz.ctxMic.state === 'closed') {
+    try { voz.ctxMic = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }); } catch { return ctx; }
+  }
+  if (voz.ctxMic.state === 'suspended') voz.ctxMic.resume().catch(() => {});
+  return voz.ctxMic;
+}
+const workletsCarregados = new WeakMap();
+// estado da IA pra mostrar nas configurações
+const ia = { estado: 'parada', erro: '', ms: 0, modulo: null };
+function carregarModuloIA() {
+  ia.modulo ||= (async () => {
+    const r = await fetch('/rnnoise/rnnoise.wasm');
+    if (!r.ok) throw new Error(r.status === 404 ? 'ainda não instalada no servidor' : 'HTTP ' + r.status);
+    return WebAssembly.compileStreaming ? WebAssembly.compileStreaming(r) : WebAssembly.compile(await r.arrayBuffer());
+  })().catch((e) => { ia.modulo = null; throw e; });
+  return ia.modulo;
+}
 function parametrosPortao() {
   return {
     ativo: cfg.portao > 0 || cfg.portaoAuto ? 1 : 0,
@@ -1278,17 +1327,51 @@ function aplicarPortao(stream) {
   if (!no) return;
   const p = parametrosPortao();
   for (const [k, v] of Object.entries(p)) no.parameters.get(k).setValueAtTime(v, no.context.currentTime);
+  // IA ligada: o clássico fica desligado; se a IA falhar, o clássico assume no lugar dela
+  const supIA = stream.extra.supIA;
+  const iaVale = cfg.modoRuido === 'ia' && !!supIA && ia.estado !== 'erro';
+  if (supIA) {
+    supIA.parameters.get('ativo').setValueAtTime(iaVale ? 1 : 0, supIA.context.currentTime);
+    supIA.parameters.get('forca').setValueAtTime(cfg.forcaIA / 100, supIA.context.currentTime);
+  }
   const sup = stream.extra.supressor;
-  if (sup) sup.parameters.get('forca').setValueAtTime(cfg.supressao / 100, sup.context.currentTime);
+  const forcaClassico = cfg.modoRuido === 'classico' || (cfg.modoRuido === 'ia' && !iaVale) ? cfg.supressao / 100 : 0;
+  if (sup) sup.parameters.get('forca').setValueAtTime(forcaClassico, sup.context.currentTime);
 }
 async function processarMic(bruto) {
-  const ctx = contexto();
+  const ctx = contextoMic();
   try {
-    workletCarregado ||= ctx.audioWorklet.addModule('/portao-ruido.js');
-    await workletCarregado;
+    if (!workletsCarregados.has(ctx)) workletsCarregados.set(ctx, ctx.audioWorklet.addModule('/portao-ruido.js'));
+    await workletsCarregados.get(ctx);
   } catch (e) {
     console.warn('Filtro de ruído indisponível:', e);
     return bruto;
+  }
+  // a IA: módulo compilado uma vez e um processador por microfone
+  let supIA = null;
+  if (cfg.modoRuido === 'ia' || ia.estado === 'ok') {
+    try {
+      ia.estado = ia.estado === 'ok' ? 'ok' : 'carregando';
+      if (document.querySelector('#dlg-config')?.open) renderModoRuido();
+      // (a chave do portão é o contexto; a do worklet da IA é o ctx.audioWorklet)
+      if (!workletsCarregados.has(ctx.audioWorklet)) workletsCarregados.set(ctx.audioWorklet, ctx.audioWorklet.addModule('/rnnoise-worklet.js'));
+      const [modulo] = await Promise.all([carregarModuloIA(), workletsCarregados.get(ctx.audioWorklet)]);
+      if (ctx.sampleRate !== 48000) throw new Error('áudio em ' + ctx.sampleRate + ' Hz');
+      supIA = new AudioWorkletNode(ctx, 'supressor-ia', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { modulo } });
+      supIA.port.onmessage = (e) => {
+        if (e.data.ok === true) { ia.estado = 'ok'; ia.erro = ''; }
+        if (e.data.ok === false) { ia.estado = 'erro'; ia.erro = e.data.erro; console.warn('Supressor IA:', e.data.erro); }
+        if (e.data.ms) ia.ms = e.data.ms;
+        aplicarPortao(stream);
+        if (document.querySelector('#dlg-config')?.open) renderModoRuido();
+      };
+    } catch (e) {
+      supIA = null;
+      ia.estado = 'erro';
+      ia.erro = e.message || String(e);
+      console.warn('Supressor IA indisponível:', e);
+    }
+    if (document.querySelector('#dlg-config')?.open) renderModoRuido();
   }
   const src = ctx.createMediaStreamSource(bruto);
   const passaAlta = ctx.createBiquadFilter();
@@ -1299,10 +1382,13 @@ async function processarMic(bruto) {
   try { supressor = new AudioWorkletNode(ctx, 'supressor-ruido', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }); } catch (e) { console.warn('Supressor indisponível:', e); }
   const portao = new AudioWorkletNode(ctx, 'portao-ruido', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
   const dest = ctx.createMediaStreamDestination();
-  if (supressor) src.connect(passaAlta).connect(supressor).connect(portao).connect(dest);
-  else src.connect(passaAlta).connect(portao).connect(dest);
+  // microfone -> passa-alta -> IA (RNNoise) -> supressor clássico -> portão -> WebRTC
+  let no = src.connect(passaAlta);
+  if (supIA) no = no.connect(supIA);
+  if (supressor) no = no.connect(supressor);
+  no.connect(portao).connect(dest);
   const stream = dest.stream;
-  stream.extra = { bruto, src, portao, supressor, nivel: null, onNivel: null };
+  stream.extra = { bruto, src, portao, supressor, supIA, nivel: null, onNivel: null };
   portao.port.onmessage = (e) => { stream.extra.nivel = e.data; stream.extra.onNivel?.(e.data); };
   aplicarPortao(stream);
   return stream;
@@ -1312,7 +1398,8 @@ function pararMic(stream) {
   stream.getTracks().forEach((t) => t.stop());
   if (stream.extra) {
     stream.extra.bruto.getTracks().forEach((t) => t.stop());
-    try { stream.extra.src.disconnect(); stream.extra.supressor?.disconnect(); stream.extra.portao.disconnect(); } catch { /* ok */ }
+    try { stream.extra.src.disconnect(); stream.extra.supIA?.disconnect(); stream.extra.supressor?.disconnect(); stream.extra.portao.disconnect(); } catch { /* ok */ }
+    stream.extra.supIA?.port.postMessage('liberar');
   }
 }
 async function pegarMic() {
@@ -1782,6 +1869,7 @@ async function abrirConfig(focoPerfil) {
   $('#rng-portao').value = cfg.portao;
   $('#rng-supressao').value = cfg.supressao;
   $('#txt-supressao').textContent = textoSupressao();
+  renderModoRuido();
   $('#chk-portao-auto').checked = cfg.portaoAuto;
   $('#chk-anticlique').checked = cfg.antiClique;
   $('#txt-portao').textContent = textoPortao();
@@ -2157,6 +2245,13 @@ $('#adm-novo').addEventListener('click', () => {
 // ------------------------------------------------------------------ controles do filtro de ruído
 $('#rng-portao').addEventListener('input', (e) => { cfg.portao = Number(e.target.value); salvarPortao(); });
 $('#rng-supressao').addEventListener('input', (e) => { cfg.supressao = Number(e.target.value); salvarSupressao(); });
+$('#sel-modo-ruido').addEventListener('change', async (e) => {
+  cfg.modoRuido = e.target.value;
+  salvarModoRuido();
+  // escolheu a IA com o microfone já aberto e ela ainda não estava montada: remonta o microfone
+  if (cfg.modoRuido === 'ia' && voz.mic?.extra && !voz.mic.extra.supIA) trocarMic();
+});
+$('#rng-forca-ia').addEventListener('input', (e) => { cfg.forcaIA = Number(e.target.value); salvarModoRuido(); });
 $('#chk-ouvir-mic').addEventListener('change', () => { if (testeMic) iniciarTesteMic(); });
 $('#chk-portao-auto').addEventListener('change', (e) => { cfg.portaoAuto = e.target.checked; salvarPortao(); });
 $('#chk-anticlique').addEventListener('change', (e) => { cfg.antiClique = e.target.checked; salvarPortao(); });

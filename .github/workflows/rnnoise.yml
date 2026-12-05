@@ -1,0 +1,89 @@
+name: Supressor de ruído (RNNoise)
+
+# Compila o RNNoise (rede neural de supressão de ruído da Xiph.Org, licença BSD) do código oficial pra
+# WebAssembly, testa com fala sintetizada + ventilador + teclado e coloca o resultado em public/rnnoise/,
+# de onde o app carrega (public/rnnoise-worklet.js).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'rnnoise/**'
+      - 'public/rnnoise-worklet.js'
+      - '.github/workflows/rnnoise.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rnnoise
+  cancel-in-progress: false
+
+env:
+  RNNOISE_TAG: v0.2
+  EMSCRIPTEN: 3.1.64
+
+jobs:
+  rnnoise:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Ferramentas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf automake libtool espeak-ng sox >/dev/null
+      - name: Compilar o RNNoise pra WebAssembly
+        run: |
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+          /tmp/emsdk/emsdk install "$EMSCRIPTEN" >/dev/null
+          /tmp/emsdk/emsdk activate "$EMSCRIPTEN" >/dev/null
+          source /tmp/emsdk/emsdk_env.sh >/dev/null
+          emcc --version | head -1
+          git clone -q --depth 1 --branch "$RNNOISE_TAG" https://github.com/xiph/rnnoise.git /tmp/rnnoise
+          cd /tmp/rnnoise
+          echo "RNNoise $RNNOISE_TAG, commit $(git rev-parse HEAD)"
+          ./autogen.sh
+          emconfigure ./configure --disable-examples --disable-doc --disable-shared --enable-static CFLAGS="-O3 -msimd128 -DNDEBUG"
+          emmake make -j4
+          ls -la .libs
+          emcc -O3 -msimd128 .libs/librnnoise.a -o /tmp/rnnoise.wasm \
+            -sSTANDALONE_WASM --no-entry -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 \
+            -sEXPORTED_FUNCTIONS=_rnnoise_create,_rnnoise_destroy,_rnnoise_process_frame,_rnnoise_get_frame_size,_malloc,_free
+          ls -la /tmp/rnnoise.wasm
+      - name: Testar com fala + ruído
+        run: |
+          espeak-ng -v pt-br -s 150 -w /tmp/fala-orig.wav "Oi pessoal, tudo bem? Hoje a gente vai jogar umas partidas e depois conversar sobre o servidor. O supressor de ruído precisa tirar o barulho do teclado e do ventilador, mas deixar a minha voz bem clara pra todo mundo ouvir."
+          sox /tmp/fala-orig.wav -r 48000 -c 1 -b 16 /tmp/fala.wav
+          node rnnoise/teste.js /tmp/rnnoise.wasm /tmp/fala.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rnnoise-audios-de-teste
+          path: |
+            rnnoise/saida/*.wav
+            /tmp/rnnoise.wasm
+      - name: Colocar no app
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p public/rnnoise
+          cp /tmp/rnnoise.wasm public/rnnoise/rnnoise.wasm
+          for f in COPYING LICENSE; do if [ -f /tmp/rnnoise/$f ]; then cp /tmp/rnnoise/$f public/rnnoise/LICENCA-RNNoise.txt; fi; done
+          cat > public/rnnoise/info.json <<JSON
+          {
+            "rnnoise": "$RNNOISE_TAG",
+            "commit": "$(git -C /tmp/rnnoise rev-parse HEAD)",
+            "emscripten": "$EMSCRIPTEN",
+            "sha256": "$(sha256sum public/rnnoise/rnnoise.wasm | cut -d' ' -f1)",
+            "bytes": $(stat -c %s public/rnnoise/rnnoise.wasm)
+          }
+          JSON
+          git add public/rnnoise
+          if git diff --cached --quiet; then echo "nada mudou"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "RNNoise $RNNOISE_TAG compilado pra WebAssembly (supressor de ruído com IA)"
+          git pull -q --rebase origin main
+          git push -q origin HEAD:main
+          echo "publicado"

@@ -236,10 +236,26 @@
         </div>
         <div class="txt-medidor" id="txt-medidor"></div>
         <label class="check ouvir-mic"><input type="checkbox" id="chk-ouvir-mic"> Ouvir meu microfone durante o teste (use fone pra não dar eco)</label>
-        <label>Supressão de ruído do Resencord: <span class="txt-portao" id="txt-supressao"></span>
-          <input type="range" id="rng-supressao" min="0" max="100" step="1">
+        <label>Supressão de ruído
+          <select id="sel-modo-ruido">
+            <option value="ia">IA: tira teclado, ventilador, vozes e barulhos (igual ao Discord)</option>
+            <option value="classico">Clássica: só ventilador, chiado e zumbido</option>
+            <option value="off">Desligada</option>
+          </select>
         </label>
-        <small class="dica">Tira ventilador, ar-condicionado, chiado e zumbido do PC também <b>enquanto você fala</b>. Quanto mais forte, mais ruído some (no máximo a voz pode ficar um pouco "abafada").</small>
+        <small class="dica ia-status" id="txt-ia-status" hidden></small>
+        <div id="bloco-ia" class="bloco-ruido" hidden>
+          <label>Silêncio entre as falas: <span class="txt-portao" id="txt-forca-ia"></span>
+            <input type="range" id="rng-forca-ia" min="0" max="100" step="1">
+          </label>
+          <small class="dica">A IA (RNNoise) separa a sua voz do resto e limpa o som até <b>enquanto você fala</b>. Com o silêncio ligado, quando a IA não ouve voz ela corta tudo, igual ao Discord. Se cortar o começo das suas palavras, diminua.</small>
+        </div>
+        <div id="bloco-classico" class="bloco-ruido" hidden>
+          <label>Força: <span class="txt-portao" id="txt-supressao"></span>
+            <input type="range" id="rng-supressao" min="0" max="100" step="1">
+          </label>
+          <small class="dica">Tira ventilador, ar-condicionado, chiado e zumbido do PC também <b>enquanto você fala</b>. Quanto mais forte, mais ruído some (no máximo a voz pode ficar um pouco "abafada").</small>
+        </div>
         <label class="check"><input type="checkbox" id="chk-ruido" checked> Supressão de ruído do navegador (ajuda com eco)</label>
         <label>Cortar sons entre as falas: <span class="txt-portao" id="txt-portao"></span>
           <input type="range" id="rng-portao" min="0" max="100" step="1">
