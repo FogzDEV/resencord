@@ -23,6 +23,17 @@ const modulo = new WebAssembly.Module(fs.readFileSync(arqWasm));
 console.log('importações do wasm:', WebAssembly.Module.imports(modulo).map((i) => `${i.module}.${i.name}`).join(', ') || 'nenhuma');
 console.log('tamanho do wasm:', (fs.statSync(arqWasm).size / 1024).toFixed(0), 'KB');
 
+// diagnóstico: um quadro direto na rede, sem o worklet
+{
+  const motor = vm.runInContext('criarMotorRNNoise', ctx)(modulo);
+  const q = new Float32Array(480);
+  const out = new Float32Array(480);
+  let vad = 0;
+  try {
+    for (let k = 0; k < 50; k++) { for (let i = 0; i < 480; i++) q[i] = 0.01 * Math.sin(i * 0.37 + k); vad = motor.quadro(q, out); }
+    console.log('quadro direto: vad', vad.toFixed(3), 'rms entrada', Math.sqrt(q.reduce((a, v) => a + v * v, 0) / 480).toFixed(4), 'rms saída', Math.sqrt(out.reduce((a, v) => a + v * v, 0) / 480).toFixed(4));
+  } catch (e) { console.log('quadro direto: ERRO', e.stack); throw e; }
+}
 // roda um sinal inteiro pelo processador, em blocos de 128 como o navegador faz
 function rodar(sinal, { ativo = 1, forca = 0 } = {}) {
   mensagens.length = 0;
@@ -39,6 +50,8 @@ function rodar(sinal, { ativo = 1, forca = 0 } = {}) {
     saida.set(sai[0].subarray(0, Math.min(128, sinal.length - i)), i);
   }
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const erro = mensagens.find((m) => m.ok === false);
+  assert.ok(!erro, 'o RNNoise deu erro no meio do processamento: ' + (erro && erro.erro));
   return { saida, ms, proc };
 }
 const rms = (a, ini = 0, fim = a.length) => { let s = 0; for (let i = ini; i < fim; i++) s += a[i] * a[i]; return Math.sqrt(s / Math.max(1, fim - ini)); };
