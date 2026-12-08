@@ -412,6 +412,11 @@ function tratar(m) {
       renderMembros();
       renderVistaVoz();
       break;
+    case 'voz-expulso':
+      // a mesma conta entrou na call por outra aba/aparelho: esta sai (sem voltar sozinha depois)
+      sessionStorage.removeItem('voltarCall');
+      if (voz.canal) { sairVoz(); aviso('📱 ' + m.motivo, 8000); }
+      break;
     case 'voz-pares':
       if (m.canal !== voz.canal) return;
       tratarAssistir({ estado: m.assistir, agora: m.agora });

@@ -1561,6 +1561,14 @@ function novaConexao(conn) {
       // ---- voz
       case 'voz-entrar': {
         if (!canais.voz.some((c) => c.id === m.canal)) return;
+        if (!limiteAcao(conta.id, 'voz-entrar', 12, 60e3)) return;
+        // a mesma conta só fica na call uma vez: entrar por outra aba/aparelho tira a anterior (igual ao Discord)
+        for (const c of conectados.values()) {
+          if (c.uid !== eu.uid || c.cid === eu.cid || !c.voz) continue;
+          c.voz = null;
+          c.tela = false;
+          try { c.conn.send(JSON.stringify({ t: 'voz-expulso', motivo: 'Você entrou na call por outra aba ou aparelho, então saiu daqui.' })); } catch { /* conexão já caiu */ }
+        }
         eu.voz = m.canal;
         eu.tela = false;
         eu.mudo = !!m.mudo;
