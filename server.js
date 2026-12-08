@@ -227,7 +227,6 @@ const perfilPublico = (c) => ({
   // perfil completo (cartão estilo Discord)
   bio: c.bio || '', pronomes: c.pronomes || '', banner: c.banner || null, bannerCor: c.bannerCor || null,
   tema: Array.isArray(c.tema) ? c.tema : null, criado: c.criado || null,
-  castigo: c.castigoAte > Date.now() ? c.castigoAte : null,
 });
 const todosPerfis = () => Object.values(contas).map(perfilPublico);
 const chaveSessao = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -1051,23 +1050,31 @@ function busca(conta, consulta) {
 }
 
 // ================================================================== anti-spam
-// Camadas: velocidade (N mensagens em X segundos), mesma mensagem repetida, menções demais, linhas demais,
-// texto "zalgo", links de conta recém-criada (opcional) e modo lento por canal. Quem insiste leva
-// "strikes"; 3 strikes em 10 minutos = castigo automático (não manda mensagem, reação nem som por um tempo,
-// e o tempo dobra a cada reincidência). Admins não levam castigo automático nem respeitam o modo lento.
-const ANTISPAM_PADRAO = { ativo: true, msgs: 6, segundos: 8, repetidas: 4, mencoes: 6, linhas: 50, linksContaNova: 0, castigo: 60 };
-const LIMITES_ANTISPAM = { msgs: [2, 50], segundos: [2, 120], repetidas: [2, 20], mencoes: [2, 50], linhas: [5, 500], linksContaNova: [0, 1440], castigo: [10, 3600] };
+// Só um freio pra quando é muita mensagem mesmo (servidor de amigos, sem castigo nem silenciar ninguém):
+// passou de N mensagens em X segundos, a mensagem é segurada e volta pra caixa de texto com o aviso.
+// Os outros filtros (repetida, menções, linhas, links de conta nova) ficam desligados (0) e o admin liga se quiser.
+// O modo lento por canal também é opcional. Admins não respeitam o modo lento.
+const ANTISPAM_PADRAO = { v: 2, ativo: true, msgs: 10, segundos: 8, repetidas: 0, mencoes: 0, linhas: 0, linksContaNova: 0 };
+const LIMITES_ANTISPAM = { msgs: [3, 50], segundos: [2, 120], repetidas: [0, 20], mencoes: [0, 50], linhas: [0, 500], linksContaNova: [0, 1440] };
 const TEMPOS_LENTO = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+// configuração antiga (da versão com castigo): volta pro padrão novo, mais folgado
+if (arqConfig.dados.antispam && arqConfig.dados.antispam.v !== 2) { delete arqConfig.dados.antispam; arqConfig.salvar(); }
+// castigos que ficaram de antes: some com eles
+{
+  let mudou = false;
+  for (const c of Object.values(contas)) if (c.castigoAte) { delete c.castigoAte; mudou = true; }
+  if (mudou) arqContas.salvar();
+}
 function cfgSpam() {
   return { ...ANTISPAM_PADRAO, ...(arqConfig.dados.antispam || {}) };
 }
 function modoLento() {
   return (arqConfig.dados.modoLento ||= {});
 }
-const spam = new Map(); // uid -> { eventos: {chave: [ts]}, textos: [{h, ts}], strikes: [ts], castigos: [ts], porCanal: {canal: ts} }
+const spam = new Map(); // uid -> { eventos: {chave: [ts]}, textos: [{h, ts}], porCanal: {canal: ts} }
 function estadoSpam(uid) {
   let e = spam.get(uid);
-  if (!e) spam.set(uid, (e = { eventos: {}, textos: [], strikes: [], castigos: [], porCanal: {}, avisou: 0 }));
+  if (!e) spam.set(uid, (e = { eventos: {}, textos: [], porCanal: {} }));
   return e;
 }
 // janela deslizante: true = pode; registra o uso
@@ -1083,11 +1090,10 @@ function limitar(uid, chave, max, janelaMs, registrar = true) {
 setInterval(() => {
   const agora = Date.now();
   for (const [uid, e] of spam) {
-    const recente = Math.max(0, ...Object.values(e.eventos).flat(), ...e.strikes, ...e.castigos, ...e.textos.map((t) => t.ts));
+    const recente = Math.max(0, ...Object.values(e.eventos).flat(), ...e.textos.map((t) => t.ts), ...Object.values(e.porCanal));
     if (agora - recente > 2 * 3600e3) spam.delete(uid);
   }
 }, 10 * 60e3).unref();
-const emCastigo = (conta) => (conta.castigoAte || 0) > Date.now();
 function textoTempo(ms) {
   const s = Math.ceil(ms / 1000);
   if (s < 60) return `${s} s`;
@@ -1095,39 +1101,6 @@ function textoTempo(ms) {
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
   return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-}
-const fimCastigo = new Map(); // uid -> timeout que avisa todo mundo quando o castigo acaba
-function definirCastigo(conta, ms, motivo, por) {
-  clearTimeout(fimCastigo.get(conta.id));
-  if (ms > 0) {
-    conta.castigoAte = Date.now() + ms;
-    fimCastigo.set(conta.id, setTimeout(() => { fimCastigo.delete(conta.id); transmitir({ t: 'perfil', perfil: perfilPublico(conta) }); }, ms + 500));
-  } else delete conta.castigoAte;
-  arqContas.salvar();
-  transmitir({ t: 'perfil', perfil: perfilPublico(conta) });
-  const quem = por ? `por @${por.usuario}` : 'pelo anti-spam';
-  const txt = ms > 0 ? `${conta.nome} (@${conta.usuario}) foi silenciado(a) no chat por ${textoTempo(ms)}, ${quem}${motivo ? ` (${motivo})` : ''}.` : `${conta.nome} (@${conta.usuario}) pode mandar mensagens de novo (silêncio tirado ${quem}).`;
-  console.log('[anti-spam] ' + txt);
-  for (const c of conectados.values()) {
-    if (c.uid === conta.id) c.conn.send(JSON.stringify({ t: 'castigo', falta: ms > 0 ? ms : 0, motivo: motivo || '' }));
-    else if (contas[c.uid]?.admin) c.conn.send(JSON.stringify({ t: 'aviso', msg: '🛡️ ' + txt }));
-  }
-}
-// religa os avisos de fim de castigo depois de reiniciar o servidor
-for (const c of Object.values(contas)) if (emCastigo(c)) fimCastigo.set(c.id, setTimeout(() => transmitir({ t: 'perfil', perfil: perfilPublico(c) }), c.castigoAte - Date.now() + 500));
-
-function darStrike(conta, motivo) {
-  if (conta.admin) return;
-  const e = estadoSpam(conta.id);
-  const agora = Date.now();
-  e.strikes = e.strikes.filter((t) => agora - t < 10 * 60e3);
-  e.strikes.push(agora);
-  if (e.strikes.length < 3) return;
-  e.strikes = [];
-  e.castigos = e.castigos.filter((t) => agora - t < 6 * 3600e3);
-  const ms = Math.min(cfgSpam().castigo * 1000 * 2 ** e.castigos.length, 24 * 3600e3);
-  e.castigos.push(agora);
-  definirCastigo(conta, ms, motivo);
 }
 // tira acentos, caixa, pontuação, espaços e letras esticadas: "COMPRE   AGORA!!!" e "compre agora" são a mesma coisa
 function chaveRepeticao(texto) {
@@ -1137,56 +1110,31 @@ function chaveRepeticao(texto) {
 const limparZalgo = (t) => t.replace(/(\p{M}{2})\p{M}+/gu, '$1');
 
 // null = pode mandar; senão { motivo, ate? } explicando por quê
-function checarSpam(conta, canal, { texto, mencoes, todos }) {
-  if (emCastigo(conta)) return { motivo: `Você está silenciado(a) no chat por mais ${textoTempo(conta.castigoAte - Date.now())}.`, ate: conta.castigoAte, castigo: true };
+function checarSpam(conta, canal, { texto, mencoes }) {
   const cfg = cfgSpam();
   const agora = Date.now();
   const e = estadoSpam(conta.id);
-  // modo lento do canal
+  // modo lento do canal (opcional, o admin liga por canal)
   const lento = !ehDM(canal) && !conta.admin ? Number(modoLento()[canal]) || 0 : 0;
   if (lento && agora - (e.porCanal[canal] || 0) < lento * 1000) {
     const ate = (e.porCanal[canal] || 0) + lento * 1000;
     return { motivo: `Modo lento neste canal: espere ${textoTempo(ate - agora)} pra mandar outra mensagem.`, ate, lento: true };
   }
   if (!cfg.ativo) return null;
-  // velocidade
+  // muitas mensagens seguidas
   if (!limitar(conta.id, 'msg', cfg.msgs, cfg.segundos * 1000, false)) {
-    darStrike(conta, 'mandando mensagens rápido demais');
-    return emCastigo(conta) ? { motivo: `Você foi silenciado(a) por ${textoTempo(conta.castigoAte - agora)}: mensagens rápido demais.`, ate: conta.castigoAte, castigo: true }
-      : { motivo: 'Calma! Você está mandando mensagens rápido demais. Espere uns segundos.' };
+    return { motivo: 'Calma! Muitas mensagens seguidas. Espere uns segundos.' };
   }
-  // repetida
-  if (texto) {
+  // os outros só valem se o admin ligar (0 = desligado)
+  if (cfg.repetidas && texto) {
     const h = chaveRepeticao(texto);
     e.textos = e.textos.filter((t) => agora - t.ts < 60e3);
-    if (h && e.textos.filter((t) => t.h === h).length >= cfg.repetidas - 1) {
-      darStrike(conta, 'mesma mensagem repetida');
-      return emCastigo(conta) ? { motivo: `Você foi silenciado(a) por ${textoTempo(conta.castigoAte - agora)}: mensagem repetida.`, ate: conta.castigoAte, castigo: true }
-        : { motivo: 'Você já mandou essa mensagem várias vezes agora há pouco.' };
-    }
+    if (h && e.textos.filter((t) => t.h === h).length >= cfg.repetidas - 1) return { motivo: 'Você já mandou essa mensagem várias vezes agora há pouco.' };
   }
-  // menções
-  if (mencoes.length >= cfg.mencoes) {
-    darStrike(conta, 'menções demais');
-    return { motivo: `Mensagem com menções demais (máximo ${cfg.mencoes - 1}).` };
-  }
-  if (todos && !conta.admin && !limitar(conta.id, 'todos', 1, 5 * 60e3, false)) {
-    return { motivo: 'Você já chamou @todos há pouco. Espere alguns minutos pra chamar de novo.' };
-  }
-  // linhas demais
-  if (texto && texto.split('\n').length > cfg.linhas) return { motivo: `Mensagem com linhas demais (máximo ${cfg.linhas}). Mande como arquivo .txt.` };
-  // links de conta nova
+  if (cfg.mencoes && mencoes.length >= cfg.mencoes) return { motivo: `Mensagem com menções demais (máximo ${cfg.mencoes - 1}).` };
+  if (cfg.linhas && texto && texto.split('\n').length > cfg.linhas) return { motivo: `Mensagem com linhas demais (máximo ${cfg.linhas}). Mande como arquivo .txt.` };
   if (cfg.linksContaNova && !conta.admin && texto && RE_LINK.test(texto) && agora - (conta.criado || 0) < cfg.linksContaNova * 60e3) {
     return { motivo: `Contas novas só podem mandar links depois de ${textoTempo(cfg.linksContaNova * 60e3)} no servidor.` };
-  }
-  // conversas novas por DM (evita mandar a mesma coisa pra todo mundo)
-  if (ehDM(canal) && !conta.admin) {
-    const chave = 'dm:' + canal;
-    const recentes = Object.keys(e.eventos).filter((k) => k.startsWith('dm:') && e.eventos[k].some((t) => agora - t < 10 * 60e3));
-    if (!recentes.includes(chave) && recentes.length >= 8) {
-      darStrike(conta, 'mensagem direta pra muita gente');
-      return { motivo: 'Você começou conversas diretas com muita gente agora há pouco. Espere alguns minutos.' };
-    }
   }
   return null;
 }
@@ -1195,13 +1143,12 @@ function registrarEnvio(conta, canal, texto) {
   const e = estadoSpam(conta.id);
   const agora = Date.now();
   limitar(conta.id, 'msg', Infinity, cfgSpam().segundos * 1000);
-  if (texto) e.textos.push({ h: chaveRepeticao(texto), ts: agora });
+  if (texto && cfgSpam().repetidas) e.textos.push({ h: chaveRepeticao(texto), ts: agora });
   e.porCanal[canal] = agora;
-  if (ehDM(canal)) limitar(conta.id, 'dm:' + canal, Infinity, 10 * 60e3);
 }
 function validarConfigSpam(m) {
   const atual = cfgSpam();
-  const nova = { ativo: typeof m.ativo === 'boolean' ? m.ativo : atual.ativo };
+  const nova = { v: 2, ativo: typeof m.ativo === 'boolean' ? m.ativo : atual.ativo };
   for (const [k, [min, max]] of Object.entries(LIMITES_ANTISPAM)) {
     const v = Math.round(Number(m[k]));
     nova[k] = Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : atual[k];
@@ -1269,7 +1216,7 @@ function novaConexao(conn) {
         meuStatus: conta.status || 'online', convite: conta.admin ? convite() : undefined,
         lidas, sons: listaSons(),
         gifs: !!provedorGif(), gifsFav: Array.isArray(conta.gifsFav) ? conta.gifsFav : [],
-        modoLento: modoLento(), antispam: conta.admin ? cfgSpam() : undefined, castigoFalta: emCastigo(conta) ? conta.castigoAte - Date.now() : 0,
+        modoLento: modoLento(), antispam: conta.admin ? cfgSpam() : undefined,
       });
       transmitir({ t: 'online', online: online() }, eu.cid);
       return;
@@ -1306,10 +1253,9 @@ function novaConexao(conn) {
         if (enquete) msg.enquete = enquete;
         if (evento) msg.evento = evento;
         const men = extrairMencoes(texto);
-        const bloqueio = checarSpam(conta, canal, { texto, mencoes: men.mencoes, todos: men.todos && !ehDM(canal) });
+        const bloqueio = checarSpam(conta, canal, { texto, mencoes: men.mencoes });
         if (bloqueio) return responder({ t: 'bloqueada', canal, texto: str(m.texto, 4000), anexo: !!(imagem || arquivo || gif), ...bloqueio, falta: bloqueio.ate ? bloqueio.ate - Date.now() : 0 });
         registrarEnvio(conta, canal, texto);
-        if (men.todos && !ehDM(canal) && !conta.admin) limitar(conta.id, 'todos', 1, 5 * 60e3);
         if (men.mencoes.length) msg.mencoes = men.mencoes;
         if (men.todos && !ehDM(canal)) msg.todos = true;
         if (typeof m.resposta === 'string') {
@@ -1322,10 +1268,9 @@ function novaConexao(conn) {
       case 'editar': {
         const x = acharMsg(conta, m.canal, m.id);
         if (!x || x.uid !== conta.id) return;
-        if (emCastigo(conta)) return responder({ t: 'aviso', msg: `Você está silenciado(a) no chat por mais ${textoTempo(conta.castigoAte - Date.now())}.` });
         if (!limiteAcao(conta.id, 'editar', 15, 30e3)) return;
         const texto = limparZalgo(str(m.texto, 4000)).trim();
-        if (extrairMencoes(texto).mencoes.length >= cfgSpam().mencoes && cfgSpam().ativo) return responder({ t: 'aviso', msg: `Mensagem com menções demais (máximo ${cfgSpam().mencoes - 1}).` });
+        if (cfgSpam().mencoes && extrairMencoes(texto).mencoes.length >= cfgSpam().mencoes && cfgSpam().ativo) return responder({ t: 'aviso', msg: `Mensagem com menções demais (máximo ${cfgSpam().mencoes - 1}).` });
         if (texto === x.texto || (!texto && !x.imagem && !x.arquivo && !x.enquete && !x.evento)) return;
         const linkAntes = RE_LINK.exec(x.texto || '')?.[0];
         x.texto = texto;
@@ -1354,7 +1299,6 @@ function novaConexao(conn) {
       }
       case 'reagir': {
         const x = acharMsg(conta, m.canal, m.id);
-        if (emCastigo(conta)) return responder({ t: 'aviso', msg: `Você está silenciado(a) por mais ${textoTempo(conta.castigoAte - Date.now())}: sem reações por enquanto.` });
         if (!limiteAcao(conta.id, 'reagir', 25, 10e3)) return;
         const emoji = str(m.emoji, 32);
         if (!x || !emoji || /\s/.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(emoji)) return;
@@ -1442,7 +1386,7 @@ function novaConexao(conn) {
         break;
       }
       case 'digitando':
-        if (emCastigo(conta) || !limitar(conta.id, 'digitando', 1, 1500)) return;
+        if (!limitar(conta.id, 'digitando', 1, 1500)) return;
         if (podeVer(conta, m.canal)) transmitirCanal(m.canal, { t: 'digitando', canal: m.canal, uid: conta.id }, eu.cid);
         break;
       case 'perfil': {
@@ -1514,7 +1458,6 @@ function novaConexao(conn) {
           if (alvo.admin) {
             for (const c of conectados.values()) if (c.uid === alvo.id) c.conn.send(JSON.stringify({ t: 'convite', codigo: convite() }));
             for (const c of conectados.values()) if (c.uid === alvo.id) c.conn.send(JSON.stringify({ t: 'antispam', config: cfgSpam() }));
-            if (emCastigo(alvo)) definirCastigo(alvo, 0, '', conta);
           }
         }
         arqContas.salvar();
@@ -1523,16 +1466,6 @@ function novaConexao(conn) {
         break;
       }
       // ---- anti-spam (admin)
-      case 'castigar': {
-        if (!conta.admin) return;
-        const alvo = contas[m.uid];
-        if (!alvo || alvo.id === conta.id || alvo.banida) return;
-        if (alvo.admin) return responder({ t: 'aviso', msg: 'Não dá pra silenciar um administrador.' });
-        const min = Math.max(0, Math.min(Number(m.minutos) || 0, 7 * 24 * 60));
-        definirCastigo(alvo, min * 60e3, str(m.motivo, 120).trim(), conta);
-        if (!min) { const e = spam.get(alvo.id); if (e) { e.strikes = []; e.castigos = []; } }
-        break;
-      }
       case 'modo-lento': {
         if (!conta.admin || !CANAIS_FIXOS.has(m.canal) || ehDM(m.canal)) return;
         const seg = Number(m.segundos);
@@ -1600,7 +1533,6 @@ function novaConexao(conn) {
       // ---- soundboard
       case 'som-tocar': {
         if (!eu.voz || Date.now() - ultimoSom < 1200) return;
-        if (emCastigo(conta)) return responder({ t: 'aviso', msg: `Você está silenciado(a) por mais ${textoTempo(conta.castigoAte - Date.now())}: sem soundboard por enquanto.` });
         const som = listaSons().find((s) => s.id === m.id);
         if (!som || !limiteAcao(conta.id, 'som', 10, 30e3)) return;
         ultimoSom = Date.now();
@@ -1608,7 +1540,7 @@ function novaConexao(conn) {
         break;
       }
       case 'som-add': {
-        if (emCastigo(conta) || !limiteAcao(conta.id, 'som-add', 10, 10 * 60e3)) return;
+        if (!limiteAcao(conta.id, 'som-add', 10, 10 * 60e3)) return;
         const nome = str(m.nome, 24).trim();
         const emoji = str(m.emoji, 16).trim() || '🔊';
         if (!nome || typeof m.url !== 'string' || !RE_ARQUIVO.test(m.url) || TIPO_EXT[m.url.split('.').pop()] !== 'audio') return;
@@ -1886,7 +1818,6 @@ async function api(req, res, p) {
 function upload(req, res, url) {
   const contaUp = contaDaSessao(tokenDoPedido(req));
   if (!contaUp) return json(res, 401, { erro: 'Sessão expirada.' });
-  if (emCastigo(contaUp)) return json(res, 403, { erro: `Você está silenciado(a) no chat por mais ${textoTempo(contaUp.castigoAte - Date.now())}.` });
   if (!limitar(contaUp.id, 'upload', 40, 10 * 60e3)) return json(res, 429, { erro: 'Arquivos demais em pouco tempo. Espere alguns minutos.' });
   const tipo = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const nomeOriginal = str(url.searchParams.get('nome'), 200);

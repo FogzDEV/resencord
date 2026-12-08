@@ -175,6 +175,81 @@ if (NO_ANDROID) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) nativo('Chamada', 'limparNotificacoes'); });
 }
 
+// ---------------------------------------------------------------- transmissão de tela no app de Android
+// O WebView do Android não tem getDisplayMedia. No app, o código nativo (TelaCaptura.java) captura a tela e manda
+// cada quadro em JPEG por um canal de mensagens; aqui ele é desenhado num canvas, e o canvas vira o vídeo da tela
+// que vai pro WebRTC. O resto do app (botão, quadro da tela, parar) usa isso sem saber da diferença.
+if (NO_ANDROID && navigator.mediaDevices) {
+  let telaAtual = null;
+  addEventListener('message', (e) => {
+    if (e.data === 'resencord-tela' && e.ports && e.ports[0] && telaAtual) telaAtual.ligarPorta(e.ports[0]);
+  });
+  ouvirNativo('Chamada', 'telaParou', (d) => telaAtual?.encerrar(d && d.erro));
+  ouvirNativo('Chamada', 'telaQuadro', (d) => telaAtual?.quadroBase64(d && d.jpeg));
+  navigator.mediaDevices.getDisplayMedia = async (op = {}) => {
+    const altura = Number(op.video?.height?.ideal) || 720;
+    const fps = Math.min(Number(op.video?.frameRate?.ideal) || 15, 15); // JPEG por quadro: 15 por segundo é o que o celular aguenta
+    telaAtual?.encerrar();
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    const c2d = canvas.getContext('2d');
+    c2d.fillStyle = '#000';
+    c2d.fillRect(0, 0, canvas.width, canvas.height);
+    const stream = canvas.captureStream(fps);
+    const track = stream.getVideoTracks()[0];
+    const pararTrack = track.stop.bind(track);
+    let ativo = true;
+    let desenhando = false;
+    const desenhar = async (blob) => {
+      if (!ativo || desenhando) return; // se a decodificação atrasar, pula quadro em vez de acumular
+      desenhando = true;
+      try {
+        const bmp = await createImageBitmap(blob);
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
+        c2d.drawImage(bmp, 0, 0);
+        bmp.close();
+      } catch { /* quadro com defeito: segue */ } finally { desenhando = false; }
+    };
+    const sessao = {
+      ligarPorta(porta) { porta.onmessage = (e) => { if (e.data instanceof ArrayBuffer) desenhar(new Blob([e.data], { type: 'image/jpeg' })); }; },
+      quadroBase64(b64) {
+        if (!b64) return;
+        const bin = atob(b64);
+        const u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        desenhar(new Blob([u], { type: 'image/jpeg' }));
+      },
+      encerrar(erro) {
+        if (!ativo) return;
+        ativo = false;
+        if (telaAtual === sessao) telaAtual = null;
+        pararTrack();
+        track.dispatchEvent(new Event('ended'));
+        if (erro) aviso('A transmissão de tela parou: ' + erro);
+      },
+    };
+    // parar pelo app (botão de tela, sair da call): avisa o Android
+    track.stop = () => {
+      if (ativo) {
+        ativo = false;
+        if (telaAtual === sessao) telaAtual = null;
+        nativo('Chamada', 'telaParar');
+      }
+      pararTrack();
+    };
+    telaAtual = sessao;
+    const r = await nativo('Chamada', 'telaIniciar', { maxLado: Math.round((altura * 16) / 9), fps });
+    if (!r || !r.ok) {
+      ativo = false;
+      if (telaAtual === sessao) telaAtual = null;
+      pararTrack();
+      throw new DOMException(r?.erro || 'cancelado', 'NotAllowedError');
+    }
+    return stream;
+  };
+}
+
 // ---------------------------------------------------------------- link pro app de Android (no navegador do celular)
 const LINK_APK = 'https://github.com/FogzDEV/resencord/releases/download/android/Resencord.apk';
 if (!NO_ANDROID && /Android/i.test(navigator.userAgent) && !window.resencordDesktop) {

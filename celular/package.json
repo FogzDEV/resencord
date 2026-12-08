@@ -1,7 +1,7 @@
 {
   "name": "resencord-celular",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "App de Android do Resencord: abre o site dentro de um app, com chamada em segundo plano e notificações.",
   "scripts": {
     "preparar": "node preparar-android.js"

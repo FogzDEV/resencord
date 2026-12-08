@@ -1,6 +1,7 @@
 package org.duckdns.resencord;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -9,24 +10,40 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.webkit.WebView;
+import androidx.activity.result.ActivityResult;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebMessagePortCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Ponte entre o site e o Android:
  *  - iniciar/parar: serviço em primeiro plano durante a call (o microfone e o áudio continuam com a tela desligada)
  *  - altoFalante: troca entre alto-falante e o fone/auricular
  *  - notificar: notificação de mensagem nova (o Android não deixa o site usar a de navegador)
+ *  - telaIniciar/telaParar: transmissão de tela (o WebView do Android não tem getDisplayMedia).
+ *    A tela é capturada em TelaCaptura e cada quadro (JPEG) vai pra página por um canal de mensagens
+ *    binário (WebMessagePort); a página desenha num canvas e manda pro WebRTC como se fosse uma tela.
  */
 @CapacitorPlugin(
     name = "Chamada",
@@ -34,10 +51,16 @@ import com.getcapacitor.annotation.PermissionCallback;
 )
 public class ChamadaPlugin extends Plugin {
     static final String CANAL_MSG = "mensagens";
-    private int proximoId = 100;
+    private static ChamadaPlugin instancia;
+    private final Handler principal = new Handler(Looper.getMainLooper());
+    private final AtomicInteger naFila = new AtomicInteger();
+    private WebMessagePortCompat porta; // nosso lado do canal de quadros da tela
+    private int telaMaxLado = 1280;
+    private int telaFps = 15;
 
     @Override
     public void load() {
+        instancia = this;
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = getContext().getSystemService(NotificationManager.class);
             NotificationChannel c = new NotificationChannel(CANAL_MSG, "Mensagens", NotificationManager.IMPORTANCE_HIGH);
@@ -150,6 +173,121 @@ public class ChamadaPlugin extends Plugin {
         } catch (SecurityException e) {
             call.reject("sem permissão de notificação");
         }
+    }
+
+    // ---------------------------------------------------------------- transmissão de tela
+    @PluginMethod
+    public void telaIniciar(PluginCall call) {
+        telaMaxLado = call.getInt("maxLado", 1280);
+        telaFps = call.getInt("fps", 15);
+        MediaProjectionManager mpm = (MediaProjectionManager) getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(call, mpm.createScreenCaptureIntent(), "aoPermitirTela");
+    }
+
+    @ActivityCallback
+    private void aoPermitirTela(PluginCall call, ActivityResult r) {
+        if (call == null) return;
+        JSObject o = new JSObject();
+        if (r.getResultCode() != Activity.RESULT_OK || r.getData() == null) {
+            o.put("ok", false);
+            o.put("cancelado", true);
+            call.resolve(o);
+            return;
+        }
+        abrirCanal();
+        Intent i = new Intent(getContext(), ChamadaServico.class);
+        i.setAction(ChamadaServico.TELA_INICIAR);
+        i.putExtra("codigo", r.getResultCode());
+        i.putExtra("dados", r.getData());
+        i.putExtra("maxLado", telaMaxLado);
+        i.putExtra("fps", telaFps);
+        try {
+            ContextCompat.startForegroundService(getContext(), i);
+            o.put("ok", true);
+            o.put("canal", porta != null ? "porta" : "eventos");
+        } catch (Exception e) {
+            o.put("ok", false);
+            o.put("erro", e.getMessage());
+        }
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void telaParar(PluginCall call) {
+        Intent i = new Intent(getContext(), ChamadaServico.class);
+        i.setAction(ChamadaServico.TELA_PARAR);
+        try { getContext().startService(i); } catch (Exception ignorado) { }
+        fecharCanal();
+        call.resolve();
+    }
+
+    // canal binário com a página (WebView 117+); sem ele, os quadros vão em base64 pelos eventos do Capacitor
+    private void abrirCanal() {
+        fecharCanal();
+        WebView wv = getBridge().getWebView();
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) {
+            try {
+                WebMessagePortCompat[] canal = WebViewCompat.createWebMessageChannel(wv);
+                porta = canal[0];
+                WebViewCompat.postWebMessage(wv, new WebMessageCompat("resencord-tela", new WebMessagePortCompat[] { canal[1] }), Uri.parse("*"));
+            } catch (Exception e) {
+                porta = null;
+            }
+        }
+    }
+
+    private void fecharCanal() {
+        WebMessagePortCompat p = porta;
+        porta = null;
+        if (p != null) principal.post(() -> { try { p.close(); } catch (Exception ignorado) { } });
+    }
+
+    // chamado pela captura (em outra thread) a cada quadro
+    static void enviarQuadro(byte[] jpeg, int largura, int altura) {
+        ChamadaPlugin pl = instancia;
+        if (pl == null) return;
+        // se a página está atrasada, descarta o quadro em vez de acumular
+        if (pl.naFila.get() > 2) return;
+        pl.naFila.incrementAndGet();
+        pl.principal.post(() -> {
+            try {
+                WebMessagePortCompat p = pl.porta;
+                if (p != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) {
+                    p.postMessage(new WebMessageCompat(jpeg));
+                } else {
+                    JSObject o = new JSObject();
+                    o.put("jpeg", Base64.encodeToString(jpeg, Base64.NO_WRAP));
+                    o.put("largura", largura);
+                    o.put("altura", altura);
+                    pl.notifyListeners("telaQuadro", o);
+                }
+            } catch (Exception e) {
+                pl.porta = null;
+            } finally {
+                pl.naFila.decrementAndGet();
+            }
+        });
+    }
+
+    static void telaComecou(boolean ok, String erro) {
+        if (!ok) telaParouCom(erro);
+    }
+
+    static void telaParou() {
+        telaParouCom(null);
+    }
+
+    private static void telaParouCom(String erro) {
+        ChamadaPlugin pl = instancia;
+        if (pl == null) return;
+        pl.principal.post(() -> {
+            pl.fecharCanal();
+            JSObject o = new JSObject();
+            if (erro != null) o.put("erro", erro);
+            pl.notifyListeners("telaParou", o);
+        });
     }
 
     @PluginMethod

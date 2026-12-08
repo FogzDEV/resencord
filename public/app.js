@@ -2065,12 +2065,7 @@ function menuUsuario(uid, x, y) {
     h += `<div class="sep"></div><div class="mc-vol">Volume do usuário<div><input type="range" min="0" max="200" value="${vol}" data-vol><b data-volt>${vol}%</b></div></div>`;
     h += `<button type="button" class="item" data-a="mutar">${icone(voz.mutados.has(uid) ? 'alto' : 'alto_off')} ${voz.mutados.has(uid) ? 'Voltar a ouvir' : 'Silenciar'} <small>(só pra você)</small></button>`;
     if (!p.banida) h += `<button type="button" class="item" data-a="dm">${icone('chat')} Mandar mensagem direta</button>`;
-    if (eu().admin && !p.admin && !p.banida) {
-      h += `<div class="sep"></div>`;
-      h += p.castigo > Date.now() ? `<button type="button" class="item" data-a="descastigar">🔊 Tirar o silêncio do chat</button>`
-        : `<button type="button" class="item" data-a="castigar">🔇 Silenciar no chat…</button>`;
-      h += `<button type="button" class="item perigo" data-a="banir">Banir do servidor</button>`;
-    }
+    if (eu().admin && !p.admin) h += `<div class="sep"></div><button type="button" class="item perigo" data-a="banir">Banir do servidor</button>`;
   } else {
     h += `<div class="sep"></div><button type="button" class="item" data-a="perfil">Editar perfil</button>`;
   }
@@ -2085,8 +2080,6 @@ function menuUsuario(uid, x, y) {
       if (acao === 'perfil') abrirConfig(true);
       if (acao === 'banir') banir(uid);
       if (acao === 'dm') abrirDM(uid);
-      if (acao === 'castigar') abrirCastigar(uid);
-      if (acao === 'descastigar') enviar({ t: 'castigar', uid, minutos: 0 });
     });
   });
 }
