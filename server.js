@@ -1462,6 +1462,13 @@ function novaConexao(conn) {
       case 'ausencia':
         if (eu.ausente !== !!m.ausente) { eu.ausente = !!m.ausente; avisarPresenca(); }
         break;
+      // diagnóstico do app de celular (transmissão de tela etc.): vai pro log do monitor
+      case 'diag': {
+        if (!limitar(conta.id, 'diag', 40, 60e3)) return;
+        const txt = str(m.evento, 60).replace(/[^\w .:-]/g, '') + ' ' + str(JSON.stringify(m.dados ?? ''), 600);
+        console.log(`[diag @${conta.usuario}] ${txt}`);
+        break;
+      }
       case 'gif-fav': {
         const g = validarGif(m.gif);
         if (!g) return;

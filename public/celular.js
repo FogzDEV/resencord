@@ -20,11 +20,15 @@ function nativo(plugin, metodo, dados = {}) {
   } catch { /* sem ponte */ }
   return Promise.resolve(null);
 }
+// eventos do Android: o caminho direto da ponte (nativeCallback) funciona sem o @capacitor/core na página;
+// o addListener dos plugins depende dele, então fica de reserva
 function ouvirNativo(plugin, evento, cb) {
+  try {
+    if (typeof cap?.nativeCallback === 'function') return cap.nativeCallback(plugin, 'addListener', { eventName: evento }, (dados) => cb(dados));
+  } catch { /* tenta o outro jeito */ }
   try {
     const p = cap?.Plugins?.[plugin];
     if (p?.addListener) return p.addListener(evento, cb);
-    if (typeof cap?.nativeCallback === 'function') return cap.nativeCallback(plugin, 'addListener', { eventName: evento }, cb);
   } catch { /* sem ponte */ }
   return null;
 }
@@ -175,6 +179,36 @@ if (NO_ANDROID) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) nativo('Chamada', 'limparNotificacoes'); });
 }
 
+// ---------------------------------------------------------------- diagnóstico do app (vai pro log do servidor)
+function diag(evento, dados) {
+  console.log('[diag]', evento, dados ?? '');
+  try { if (typeof enviar === 'function' && estado.uid) enviar({ t: 'diag', evento, dados }); } catch { /* ok */ }
+}
+// versão do APK instalado (o site atualiza sozinho, o APK não)
+const app = { versao: null, build: null };
+const VERSAO_TELA = [1, 1, 0]; // primeira versão do APK com transmissão de tela
+const versaoMenor = (v, min) => {
+  const a = String(v || '0').split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== min[i]) return (a[i] || 0) < min[i]; }
+  return false;
+};
+if (NO_ANDROID) {
+  nativo('App', 'getInfo').then((i) => {
+    app.versao = i?.version || null;
+    app.build = i?.build || null;
+    setTimeout(() => diag('app', { versao: app.versao, build: app.build, webview: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1], plugins: Object.keys(cap?.Plugins || {}).join(','), nativePromise: typeof cap?.nativePromise, nativeCallback: typeof cap?.nativeCallback, addListener: typeof cap?.addListener }), 4000);
+  });
+}
+function pedirAtualizarApp() {
+  abrirFormulario({
+    titulo: 'Atualize o app pra transmitir a tela',
+    ok: 'Baixar o app novo',
+    corpo: `<div class="form-campos"><p>A transmissão de tela precisa do app de Android mais novo${app.versao ? ` (você está com o ${esc(app.versao)})` : ''}.</p>
+      <p>Toque em <b>Baixar o app novo</b>, abra o arquivo e instale por cima. Não precisa desinstalar.</p></div>`,
+    aoEnviar: () => { location.href = LINK_APK; },
+  });
+}
+
 // ---------------------------------------------------------------- transmissão de tela no app de Android
 // O WebView do Android não tem getDisplayMedia. No app, o código nativo (TelaCaptura.java) captura a tela e manda
 // cada quadro em JPEG por um canal de mensagens; aqui ele é desenhado num canvas, e o canvas vira o vídeo da tela
@@ -190,6 +224,13 @@ if (NO_ANDROID && navigator.mediaDevices) {
     const altura = Number(op.video?.height?.ideal) || 720;
     const fps = Math.min(Number(op.video?.frameRate?.ideal) || 15, 15); // JPEG por quadro: 15 por segundo é o que o celular aguenta
     telaAtual?.encerrar();
+    if (!app.versao) { const i = await nativo('App', 'getInfo'); app.versao = i?.version || null; }
+    if (app.versao && versaoMenor(app.versao, VERSAO_TELA)) {
+      diag('tela-app-velho', { versao: app.versao });
+      pedirAtualizarApp();
+      throw new DOMException('app desatualizado', 'AbortError');
+    }
+    diag('tela-pedir', { versao: app.versao, altura, fps });
     const canvas = document.createElement('canvas');
     canvas.width = 1280;
     canvas.height = 720;
@@ -201,18 +242,25 @@ if (NO_ANDROID && navigator.mediaDevices) {
     const pararTrack = track.stop.bind(track);
     let ativo = true;
     let desenhando = false;
+    let quadros = 0;
+    let porta = false;
     const desenhar = async (blob) => {
       if (!ativo || desenhando) return; // se a decodificação atrasar, pula quadro em vez de acumular
       desenhando = true;
       try {
         const bmp = await createImageBitmap(blob);
+        if (!quadros++) diag('tela-primeiro-quadro', { largura: bmp.width, altura: bmp.height, porta });
         if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
         c2d.drawImage(bmp, 0, 0);
         bmp.close();
       } catch { /* quadro com defeito: segue */ } finally { desenhando = false; }
     };
     const sessao = {
-      ligarPorta(porta) { porta.onmessage = (e) => { if (e.data instanceof ArrayBuffer) desenhar(new Blob([e.data], { type: 'image/jpeg' })); }; },
+      ligarPorta(p) {
+        porta = true;
+        diag('tela-canal', 'porta');
+        p.onmessage = (e) => { if (e.data instanceof ArrayBuffer) desenhar(new Blob([e.data], { type: 'image/jpeg' })); else if (!quadros) diag('tela-dado-estranho', typeof e.data); };
+      },
       quadroBase64(b64) {
         if (!b64) return;
         const bin = atob(b64);
@@ -222,6 +270,7 @@ if (NO_ANDROID && navigator.mediaDevices) {
       },
       encerrar(erro) {
         if (!ativo) return;
+        diag('tela-parou-android', { erro: erro || null, quadros });
         ativo = false;
         if (telaAtual === sessao) telaAtual = null;
         pararTrack();
@@ -239,13 +288,27 @@ if (NO_ANDROID && navigator.mediaDevices) {
       pararTrack();
     };
     telaAtual = sessao;
-    const r = await nativo('Chamada', 'telaIniciar', { maxLado: Math.round((altura * 16) / 9), fps });
+    let r = null;
+    let falhou = null;
+    try {
+      r = await (cap?.Plugins?.Chamada?.telaIniciar ? cap.Plugins.Chamada.telaIniciar({ maxLado: Math.round((altura * 16) / 9), fps }) : cap.nativePromise('Chamada', 'telaIniciar', { maxLado: Math.round((altura * 16) / 9), fps }));
+    } catch (e) { falhou = e?.message || String(e); }
+    diag('tela-resposta', { r, falhou });
     if (!r || !r.ok) {
       ativo = false;
       if (telaAtual === sessao) telaAtual = null;
       pararTrack();
-      throw new DOMException(r?.erro || 'cancelado', 'NotAllowedError');
+      if (r?.cancelado) throw new DOMException('cancelado', 'NotAllowedError'); // a pessoa tocou em "Cancelar" no Android
+      if (falhou && /not implemented|não implementado|unimplemented/i.test(falhou)) { pedirAtualizarApp(); throw new DOMException('app desatualizado', 'AbortError'); }
+      throw new Error(r?.erro || falhou || 'o Android não respondeu');
     }
+    // se em 5 s não chegar nenhuma imagem, avisa (e manda o motivo pro log)
+    setTimeout(() => {
+      if (ativo && !quadros) {
+        diag('tela-sem-quadros', { porta, canal: r.canal });
+        aviso('A transmissão começou, mas a imagem da tela não chegou do Android. Tente parar e começar de novo.', 8000);
+      }
+    }, 5000);
     return stream;
   };
 }
