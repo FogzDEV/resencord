@@ -266,12 +266,14 @@ function explicarInstalarIOS() {
   });
 }
 if (NO_IOS && !NA_TELA_INICIAL) {
-  // uma vez só, depois de entrar: sugere instalar
-  setTimeout(() => {
-    if (!estado.uid || localStorage.getItem('dicaIOS')) return;
+  // uma vez só, depois de entrar: sugere instalar (espera fechar qualquer janela aberta, ex: o código de recuperação)
+  const dica = () => {
+    if (localStorage.getItem('dicaIOS')) return;
+    if (!estado.uid || document.querySelector('dialog[open]')) return setTimeout(dica, 3000);
     localStorage.setItem('dicaIOS', '1');
     explicarInstalarIOS();
-  }, 5000);
+  };
+  setTimeout(dica, 5000);
 }
 const LINK_APK = 'https://github.com/FogzDEV/resencord/releases/download/android/Resencord.apk';
 if (!NO_ANDROID && /Android/i.test(navigator.userAgent) && !window.resencordDesktop) {

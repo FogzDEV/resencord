@@ -220,6 +220,45 @@ async function definirSenha(conta, senha) {
   conta.hash = await hashSenha(senha, conta.sal);
 }
 const contaPorUsuario = (u) => Object.values(contas).find((c) => c.usuario === u);
+
+// ---- recuperar senha (sem e-mail)
+// 1) código de recuperação pessoal: 16 letras/números que a pessoa guarda; com ele troca a senha sozinha.
+//    Fica guardado só o hash. Usou, ganha outro na hora (cada código vale uma vez).
+// 2) link de nova senha gerado por um admin: vale 24 h e uma vez só; o admin manda pra pessoa (WhatsApp etc.).
+const ALFABETO_CODIGO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem 0/O, 1/I/L pra não confundir
+const hashCodigo = (c) => crypto.createHash('sha256').update('resencord-rec:' + c).digest('hex');
+const normalizarCodigo = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function novoCodigoRecuperacao(conta) {
+  let c = '';
+  const bytes = crypto.randomBytes(16);
+  for (let i = 0; i < 16; i++) c += ALFABETO_CODIGO[bytes[i] % ALFABETO_CODIGO.length];
+  conta.recuperacao = { hash: hashCodigo(c), criado: Date.now() };
+  return c.match(/.{4}/g).join('-');
+}
+function codigoConfere(conta, codigo) {
+  if (!conta.recuperacao) return false;
+  const a = Buffer.from(hashCodigo(normalizarCodigo(codigo)), 'hex');
+  const b = Buffer.from(conta.recuperacao.hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const LINK_SENHA_HORAS = 24;
+const hashLink = (t) => crypto.createHash('sha256').update('resencord-link:' + t).digest('hex');
+function contaDoLink(tokenLink) {
+  if (typeof tokenLink !== 'string' || !/^[A-Za-z0-9_-]{30,80}$/.test(tokenLink)) return null;
+  const h = hashLink(tokenLink);
+  return Object.values(contas).find((c) => c.linkSenha && c.linkSenha.hash === h && c.linkSenha.ate > Date.now()) || null;
+}
+// troca a senha por um dos caminhos de recuperação: derruba todas as sessões abertas e entra de novo
+async function senhaRecuperada(conta, nova, como) {
+  await definirSenha(conta, nova);
+  delete conta.linkSenha;
+  for (const [k, s] of Object.entries(sessoes)) if (s.uid === conta.id) delete sessoes[k];
+  derrubarSessoes(conta.id);
+  arqContas.salvar();
+  arqSessoes.salvar();
+  console.log(`[conta] @${conta.usuario} trocou a senha ${como}`);
+  return criarSessao(conta);
+}
 const STATUS = ['online', 'ausente', 'ocupado', 'invisivel'];
 const perfilPublico = (c) => ({
   id: c.id, usuario: c.usuario, nome: c.nome, cor: c.cor, avatar: c.avatar || null,
@@ -1216,6 +1255,7 @@ function novaConexao(conn) {
         meuStatus: conta.status || 'online', convite: conta.admin ? convite() : undefined,
         lidas, sons: listaSons(),
         gifs: !!provedorGif(), gifsFav: Array.isArray(conta.gifsFav) ? conta.gifsFav : [],
+        codigoRecuperacao: conta.recuperacao ? conta.recuperacao.criado : 0,
         modoLento: modoLento(), antispam: conta.admin ? cfgSpam() : undefined,
       });
       transmitir({ t: 'online', online: online() }, eu.cid);
@@ -1733,12 +1773,13 @@ async function api(req, res, p) {
     if (!limitar('ip:' + ipDe(req), 'cadastro', 5, 3600e3)) return json(res, 429, { erro: 'Muitas contas criadas desta internet agora há pouco. Tente mais tarde.' });
     const conta = { id: crypto.randomBytes(8).toString('hex'), usuario, nome, cor: CORES[Object.keys(contas).length % CORES.length], avatar: null, criado: Date.now() };
     await definirSenha(conta, senha);
+    const codigo = novoCodigoRecuperacao(conta);
     contas[conta.id] = conta;
     garantirAdmin();
     arqContas.salvar();
     transmitir({ t: 'perfil', perfil: perfilPublico(conta) });
     console.log(`Nova conta: ${usuario}${conta.admin ? ' (administrador(a))' : ''}`);
-    return json(res, 200, { token: criarSessao(conta) });
+    return json(res, 200, { token: criarSessao(conta), codigo });
   }
 
   if (p === '/api/entrar') {
@@ -1748,6 +1789,37 @@ async function api(req, res, p) {
     if (!ok) { registrarFalha(req); return json(res, 401, { erro: 'Usuário ou senha incorretos.' }); }
     if (conta.banida) return json(res, 403, { erro: 'Você foi banido(a) deste servidor.' });
     return json(res, 200, { token: criarSessao(conta) });
+  }
+
+  // esqueci a senha: usuário + código de recuperação
+  if (p === '/api/recuperar') {
+    if (excedeuLimite(req)) return json(res, 429, { erro: 'Muitas tentativas. Espere alguns minutos.' });
+    const alvo = contaPorUsuario(str(corpo.usuario, 40).trim().toLowerCase());
+    const nova = str(corpo.nova, 200);
+    if (nova.length < 6) return json(res, 400, { erro: 'A nova senha precisa ter pelo menos 6 caracteres.', campo: 'nova' });
+    // também limita por conta, pra ninguém ficar chutando códigos de uma pessoa trocando de internet
+    const podeTentar = alvo ? limitar('rec:' + alvo.id, 'tentativa', 8, 3600e3) : true;
+    if (!alvo || !podeTentar || !codigoConfere(alvo, str(corpo.codigo, 60))) {
+      registrarFalha(req);
+      return json(res, podeTentar ? 403 : 429, { erro: podeTentar ? 'Usuário ou código de recuperação incorretos.' : 'Muitas tentativas pra essa conta. Espere uma hora ou peça um link pro admin.' });
+    }
+    if (alvo.banida) return json(res, 403, { erro: 'Você foi banido(a) deste servidor.' });
+    const codigo = novoCodigoRecuperacao(alvo); // o código usado não vale mais
+    return json(res, 200, { token: await senhaRecuperada(alvo, nova, 'com o código de recuperação'), codigo });
+  }
+  // link de nova senha (gerado por um admin)
+  if (p === '/api/link-info' || p === '/api/nova-senha') {
+    if (excedeuLimite(req)) return json(res, 429, { erro: 'Muitas tentativas. Espere alguns minutos.' });
+    const alvo = contaDoLink(str(corpo.link, 100));
+    if (!alvo) { registrarFalha(req); return json(res, 404, { erro: 'Esse link de nova senha não vale mais (venceu ou já foi usado). Peça outro pro admin.' }); }
+    if (alvo.banida) return json(res, 403, { erro: 'Essa conta foi banida deste servidor.' });
+    if (p === '/api/link-info') return json(res, 200, { usuario: alvo.usuario, nome: alvo.nome });
+    const nova = str(corpo.senha, 200);
+    if (nova.length < 6) return json(res, 400, { erro: 'A nova senha precisa ter pelo menos 6 caracteres.', campo: 'senha' });
+    // quem ainda não tinha código de recuperação ganha um (pra não depender do admin da próxima vez)
+    const codigo = alvo.recuperacao ? undefined : novoCodigoRecuperacao(alvo);
+    const tk = await senhaRecuperada(alvo, nova, 'pelo link do admin');
+    return json(res, 200, { token: tk, codigo });
   }
 
   const token = tokenDoPedido(req);
@@ -1772,6 +1844,27 @@ async function api(req, res, p) {
     arqSessoes.salvar();
     derrubarSessoes(conta.id, token);
     return json(res, 200, { ok: true });
+  }
+  // gerar (ou trocar) o meu código de recuperação: pede a senha atual
+  if (p === '/api/codigo-recuperacao') {
+    if (excedeuLimite(req)) return json(res, 429, { erro: 'Muitas tentativas. Espere alguns minutos.' });
+    if (!(await conferirSenha(conta, str(corpo.senha, 200)))) { registrarFalha(req); return json(res, 403, { erro: 'Senha errada.' }); }
+    const codigo = novoCodigoRecuperacao(conta);
+    arqContas.salvar();
+    console.log(`[conta] @${conta.usuario} gerou um código de recuperação novo`);
+    return json(res, 200, { codigo, criado: conta.recuperacao.criado });
+  }
+  // admin: link de nova senha pra alguém que esqueceu
+  if (p === '/api/link-senha') {
+    if (!conta.admin) return json(res, 403, { erro: 'Só administradores podem fazer isso.' });
+    const alvo = contas[str(corpo.uid, 40)];
+    if (!alvo || alvo.id === conta.id) return json(res, 400, { erro: 'Conta inválida.' });
+    if (alvo.banida) return json(res, 400, { erro: 'Essa conta está banida.' });
+    const tk = crypto.randomBytes(24).toString('base64url');
+    alvo.linkSenha = { hash: hashLink(tk), ate: Date.now() + LINK_SENHA_HORAS * 3600e3, por: conta.id };
+    arqContas.salvar();
+    console.log(`[conta] @${conta.usuario} gerou um link de nova senha pra @${alvo.usuario}`);
+    return json(res, 200, { link: `/#nova-senha=${tk}`, horas: LINK_SENHA_HORAS });
   }
   if (p === '/api/gifs') {
     return json(res, 200, await buscarGifs(conta, corpo.q, corpo.pagina));

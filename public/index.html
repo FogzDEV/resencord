@@ -32,6 +32,7 @@
       <label><span>Senha <span class="obrig">*</span></span>
         <input id="ent-senha" name="password" type="password" autocomplete="current-password" required>
       </label>
+      <a href="#" id="ir-recuperar" class="link-esqueci">Esqueceu sua senha?</a>
       <div id="ent-erro" class="erro" role="alert"></div>
       <button type="submit" class="btn primario grande">Entrar</button>
       <p class="troca">Precisa de uma conta? <a href="#" id="ir-cadastro">Registre-se</a></p>
@@ -62,6 +63,46 @@
       <div id="cad-erro" class="erro" role="alert"></div>
       <button type="submit" class="btn primario grande">Criar conta</button>
       <p class="troca">Já tem uma conta? <a href="#" id="ir-entrar">Entrar</a></p>
+    </form>
+
+    <form id="form-recuperar" class="login-card" autocomplete="on" novalidate hidden>
+      <div class="login-marca"><img class="logo-img" src="/icones/logo.png" alt="Resencord"></div>
+      <h1>Esqueceu a senha?</h1>
+      <p class="sub">Use o <b>código de recuperação</b> que apareceu quando você criou a conta (16 letras e números, tipo ABCD-EFGH-JKMN-PQRS).</p>
+      <label><span>Nome de usuário <span class="obrig">*</span></span>
+        <input id="rec-usuario" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <label><span>Código de recuperação <span class="obrig">*</span></span>
+        <input id="rec-codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required>
+      </label>
+      <label><span>Nova senha <span class="obrig">*</span></span>
+        <input id="rec-senha" name="new-password" type="password" autocomplete="new-password" required>
+        <small>Pelo menos 6 caracteres.</small>
+      </label>
+      <label><span>Confirmar nova senha <span class="obrig">*</span></span>
+        <input id="rec-senha2" type="password" autocomplete="new-password" required>
+      </label>
+      <div id="rec-erro" class="erro" role="alert"></div>
+      <button type="submit" class="btn primario grande">Trocar senha e entrar</button>
+      <p class="troca">Não tem o código? Peça pra um <b>admin</b> do servidor um link de nova senha.</p>
+      <p class="troca"><a href="#" class="voltar-entrar">Voltar pro login</a></p>
+    </form>
+
+    <form id="form-nova-senha" class="login-card" autocomplete="on" novalidate hidden>
+      <div class="login-marca"><img class="logo-img" src="/icones/logo.png" alt="Resencord"></div>
+      <h1>Criar nova senha</h1>
+      <p class="sub" id="nova-quem">Carregando…</p>
+      <input id="nova-usuario" name="username" autocomplete="username" hidden>
+      <label><span>Nova senha <span class="obrig">*</span></span>
+        <input id="nova-senha" name="new-password" type="password" autocomplete="new-password" required>
+        <small>Pelo menos 6 caracteres.</small>
+      </label>
+      <label><span>Confirmar nova senha <span class="obrig">*</span></span>
+        <input id="nova-senha2" type="password" autocomplete="new-password" required>
+      </label>
+      <div id="nova-erro" class="erro" role="alert"></div>
+      <button type="submit" class="btn primario grande">Salvar e entrar</button>
+      <p class="troca"><a href="#" class="voltar-entrar">Voltar pro login</a></p>
     </form>
   </div>
 
@@ -339,6 +380,18 @@
           <button type="button" class="btn pequeno" id="adm-backup">Baixar backup</button>
           <small>Mensagens, contas e configurações (sem os arquivos enviados). O servidor também guarda um backup por dia dos últimos 14 dias.</small>
         </div>
+      </section>
+
+      <section class="dlg-secao">
+        <h3>Código de recuperação</h3>
+        <p class="dica" id="txt-codigo-rec"></p>
+        <form id="form-codigo-rec" class="dois" autocomplete="off">
+          <label>Sua senha <input id="cfg-codigo-senha" type="password" autocomplete="current-password"></label>
+          <div class="linha-senha">
+            <button type="submit" class="btn pequeno" id="btn-codigo-rec">Gerar código</button>
+            <span id="codigo-msg" class="msg-senha"></span>
+          </div>
+        </form>
       </section>
 
       <section class="dlg-secao">

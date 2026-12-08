@@ -152,6 +152,13 @@ async function iniciar() {
     $('#cad-convite').value = convite;
     history.replaceState(null, '', location.pathname);
   }
+  // link de nova senha que o admin mandou: /#nova-senha=...
+  const link = /^#nova-senha=([A-Za-z0-9_-]{30,80})$/.exec(location.hash);
+  if (link) {
+    history.replaceState(null, '', location.pathname);
+    abrirLinkSenha(link[1]);
+    return;
+  }
   if (token) conectar();
   else mostrarLogin(convite ? 'cadastro' : 'entrar');
 }
@@ -162,14 +169,23 @@ function mostrarLogin(modo) {
   $('#login').hidden = false;
   $('#form-entrar').hidden = modo !== 'entrar';
   $('#form-cadastro').hidden = modo !== 'cadastro';
+  $('#form-recuperar').hidden = modo !== 'recuperar';
+  $('#form-nova-senha').hidden = modo !== 'nova-senha';
   // só põe o cursor no primeiro campo se a pessoa ainda não estiver digitando em outro
   requestAnimationFrame(() => {
     const ativo = document.activeElement;
-    if (!ativo || ativo === document.body || ativo.closest('[hidden]')) (modo === 'entrar' ? $('#ent-usuario') : $('#cad-nome')).focus();
+    const primeiro = { entrar: '#ent-usuario', cadastro: '#cad-nome', recuperar: '#rec-usuario', 'nova-senha': '#nova-senha' }[modo];
+    if (!ativo || ativo === document.body || ativo.closest('[hidden]')) $(primeiro)?.focus();
   });
 }
 $('#ir-cadastro').addEventListener('click', (e) => { e.preventDefault(); mostrarLogin('cadastro'); });
 $('#ir-entrar').addEventListener('click', (e) => { e.preventDefault(); mostrarLogin('entrar'); });
+$('#ir-recuperar').addEventListener('click', (e) => {
+  e.preventDefault();
+  $('#rec-usuario').value = $('#ent-usuario').value.trim();
+  mostrarLogin('recuperar');
+});
+document.querySelectorAll('.voltar-entrar').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); mostrarLogin('entrar'); }));
 
 async function postar(caminho, corpo) {
   const r = await fetch(caminho, {
@@ -240,10 +256,109 @@ $('#form-cadastro').addEventListener('submit', async (e) => {
   erro('', []);
   try {
     const j = await postar('/api/registrar', dados);
+    if (j.codigo) codigoParaMostrar = { codigo: j.codigo };
     entrouComToken(j.token);
     form.reset();
   } catch (err) {
     erro(err.message, err.campo ? ['cad-' + err.campo] : []);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---- recuperar senha
+// código de recuperação que acabou de ser criado: aparece (uma vez) assim que o app abrir
+let codigoParaMostrar = null;
+function mostrarCodigoRecuperacao(codigo, motivo) {
+  const baixar = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([`Resencord (${location.host})\nUsuário: ${eu()?.usuario || ''}\nCódigo de recuperação: ${codigo}\n\nSe esquecer a senha: tela de login > "Esqueceu sua senha?". O código vale uma vez; depois de usar, aparece outro.\n`], { type: 'text/plain' }));
+    a.download = 'resencord-codigo-de-recuperacao.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  abrirFormulario({
+    titulo: '🔑 Seu código de recuperação',
+    ok: 'Já guardei',
+    corpo: `<div class="form-campos codigo-rec">
+      <p>${esc(motivo || 'Se um dia esquecer a senha, é com esse código que você entra de novo.')} <b>Guarde num lugar seguro</b> (print, bloco de notas, gerenciador de senhas): ele não aparece de novo.</p>
+      <div class="codigo-rec-caixa"><code id="codigo-rec-valor">${esc(codigo)}</code></div>
+      <div class="codigo-rec-botoes"><button type="button" class="btn pequeno" id="codigo-rec-copiar">Copiar</button><button type="button" class="btn pequeno link" id="codigo-rec-baixar">Baixar .txt</button></div>
+      <small>Ele vale uma vez. Quando você usar, aparece outro. Dá pra gerar um novo em Configurações → Código de recuperação.</small></div>`,
+    aoAbrir: (c) => {
+      c.querySelector('#codigo-rec-copiar').addEventListener('click', async (e) => {
+        try { await navigator.clipboard.writeText(codigo); e.target.textContent = 'Copiado ✓'; } catch { e.target.textContent = 'Selecione e copie'; }
+      });
+      c.querySelector('#codigo-rec-baixar').addEventListener('click', baixar);
+    },
+  });
+}
+// tela "Criar nova senha" a partir do link que o admin mandou
+let linkSenha = null;
+async function abrirLinkSenha(link) {
+  linkSenha = link;
+  mostrarLogin('nova-senha');
+  $('#nova-erro').textContent = '';
+  $('#nova-quem').textContent = 'Carregando…';
+  try {
+    const j = await postar('/api/link-info', { link });
+    $('#nova-quem').innerHTML = `Conta: <b>${esc(j.nome)}</b> (@${esc(j.usuario)})`;
+    $('#nova-usuario').value = j.usuario; // pro gerenciador de senhas saber de qual conta é
+  } catch (err) {
+    $('#nova-quem').textContent = '';
+    $('#nova-erro').textContent = err.message;
+    $('#form-nova-senha button[type=submit]').disabled = true;
+  }
+}
+$('#form-nova-senha').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const senha = $('#nova-senha').value;
+  const msg = (t, ids) => { $('#nova-erro').textContent = t; marcarInvalido(form, ids); };
+  if (senha.length < 6) return msg('A senha precisa ter pelo menos 6 caracteres.', ['nova-senha']);
+  if (senha !== $('#nova-senha2').value) return msg('As senhas não são iguais.', ['nova-senha2']);
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  msg('', []);
+  try {
+    const j = await postar('/api/nova-senha', { link: linkSenha, senha });
+    linkSenha = null;
+    form.reset();
+    if (j.codigo) codigoParaMostrar = { codigo: j.codigo, motivo: 'Senha trocada! Aproveite e guarde este código: com ele você troca a senha sozinho(a) da próxima vez.' };
+    entrouComToken(j.token);
+  } catch (err) {
+    msg(err.message, err.campo ? ['nova-' + err.campo] : []);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$('#rec-codigo').addEventListener('input', (e) => {
+  // deixa no formato XXXX-XXXX-XXXX-XXXX enquanto digita/cola
+  const limpo = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+  const v = limpo.match(/.{1,4}/g)?.join('-') || '';
+  if (v !== e.target.value) e.target.value = v;
+});
+$('#form-recuperar').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const usuario = $('#rec-usuario').value.trim().toLowerCase();
+  const codigo = $('#rec-codigo').value.trim();
+  const nova = $('#rec-senha').value;
+  const msg = (t, ids) => { $('#rec-erro').textContent = t; marcarInvalido(form, ids); };
+  if (!usuario || !codigo) return msg('Preencha o usuário e o código.', [!usuario && 'rec-usuario', !codigo && 'rec-codigo'].filter(Boolean));
+  if (codigo.replace(/-/g, '').length !== 16) return msg('O código tem 16 letras e números.', ['rec-codigo']);
+  if (nova.length < 6) return msg('A nova senha precisa ter pelo menos 6 caracteres.', ['rec-senha']);
+  if (nova !== $('#rec-senha2').value) return msg('As senhas não são iguais.', ['rec-senha2']);
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  msg('', []);
+  try {
+    const j = await postar('/api/recuperar', { usuario, codigo, nova });
+    form.reset();
+    codigoParaMostrar = { codigo: j.codigo, motivo: 'Senha trocada! O código que você usou não vale mais: este é o novo.' };
+    entrouComToken(j.token);
+  } catch (err) {
+    msg(err.message, err.campo === 'nova' ? ['rec-senha'] : ['rec-usuario', 'rec-codigo']);
   } finally {
     btn.disabled = false;
   }
@@ -356,6 +471,17 @@ function tratar(m) {
       sessionStorage.removeItem('rascunho');
       if (!reconexao && matchMedia('(min-width: 701px)').matches) $('#in-msg').focus();
       if (!reconexao) voltarPraCall();
+      estado.codigoRecuperacao = m.codigoRecuperacao || 0;
+      // código novo (cadastro / senha recuperada): mostra assim que o app abre
+      if (codigoParaMostrar) {
+        const c = codigoParaMostrar;
+        codigoParaMostrar = null;
+        setTimeout(() => mostrarCodigoRecuperacao(c.codigo, c.motivo), 400);
+      } else if (!estado.codigoRecuperacao && !reconexao && !localStorage.getItem('lembreteCodigo')) {
+        // conta antiga sem código: lembra uma vez neste aparelho
+        localStorage.setItem('lembreteCodigo', '1');
+        setTimeout(() => aviso('🔑 Crie um código de recuperação em Configurações → Código de recuperação. Se esquecer a senha, é com ele que você entra.', 9000), 3000);
+      }
       break;
     }
     case 'msg': {
@@ -1870,6 +1996,7 @@ const rascunho = { cor: null, avatar: undefined };
 
 async function abrirConfig(focoPerfil) {
   const p = eu();
+  renderCodigoRec();
   rascunho.cor = p.cor;
   rascunho.avatar = p.avatar;
   $('#cfg-nome').value = p.nome;
@@ -2001,6 +2128,50 @@ $('#btn-perfil').addEventListener('click', (e) => {
 });
 $('#btn-sair-conta').addEventListener('click', () => { dlg.close(); sairDaConta(); });
 
+// admin: link de nova senha pra quem esqueceu (vale 24 h e uma vez só)
+async function gerarLinkSenha(uid) {
+  const p = perfil(uid);
+  if (!confirm(`Gerar um link de nova senha pra ${p.nome} (@${p.usuario})?\n\nQuem abrir o link escolhe uma senha nova pra essa conta, então mande só pra própria pessoa.`)) return;
+  let j;
+  try { j = await postar('/api/link-senha', { uid }); } catch (err) { return aviso(err.message); }
+  const url = location.origin + j.link;
+  abrirFormulario({
+    titulo: `🔑 Link de nova senha: ${p.nome}`,
+    ok: 'Fechar',
+    corpo: `<div class="form-campos codigo-rec">
+      <p>Mande este link só pra <b>${esc(p.nome)}</b> (WhatsApp, por exemplo). Abrindo, a pessoa escolhe uma senha nova e já entra.</p>
+      <div class="codigo-rec-caixa link"><code>${esc(url)}</code></div>
+      <div class="codigo-rec-botoes"><button type="button" class="btn pequeno" id="link-senha-copiar">Copiar link</button></div>
+      <small>Vale por ${j.horas} horas e uma vez só. Gerar outro cancela este. Os aparelhos em que a pessoa estava logada saem quando ela trocar a senha.</small></div>`,
+    aoAbrir: (c) => c.querySelector('#link-senha-copiar').addEventListener('click', async (e) => {
+      try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copiado ✓'; } catch { e.target.textContent = 'Selecione e copie'; }
+    }),
+  });
+}
+function renderCodigoRec() {
+  const quando = estado.codigoRecuperacao;
+  $('#txt-codigo-rec').textContent = quando
+    ? `Você tem um código de recuperação (criado em ${new Date(quando).toLocaleDateString('pt-BR')}). Se perdeu, gere outro: o antigo para de valer.`
+    : 'Você ainda não tem um código de recuperação. Gere um: se esquecer a senha, é com ele que você entra de novo.';
+  $('#btn-codigo-rec').textContent = quando ? 'Gerar outro código' : 'Gerar código';
+}
+$('#form-codigo-rec').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = $('#codigo-msg');
+  msg.className = 'msg-senha';
+  msg.textContent = '';
+  try {
+    const j = await postar('/api/codigo-recuperacao', { senha: $('#cfg-codigo-senha').value });
+    $('#cfg-codigo-senha').value = '';
+    estado.codigoRecuperacao = j.criado;
+    renderCodigoRec();
+    dlg.close();
+    mostrarCodigoRecuperacao(j.codigo);
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.classList.add('ruim');
+  }
+});
 $('#form-senha').addEventListener('submit', async (e) => {
   e.preventDefault();
   const msg = $('#senha-msg');
@@ -2070,7 +2241,8 @@ function menuUsuario(uid, x, y) {
     h += `<div class="sep"></div><div class="mc-vol">Volume do usuário<div><input type="range" min="0" max="200" value="${vol}" data-vol><b data-volt>${vol}%</b></div></div>`;
     h += `<button type="button" class="item" data-a="mutar">${icone(voz.mutados.has(uid) ? 'alto' : 'alto_off')} ${voz.mutados.has(uid) ? 'Voltar a ouvir' : 'Silenciar'} <small>(só pra você)</small></button>`;
     if (!p.banida) h += `<button type="button" class="item" data-a="dm">${icone('chat')} Mandar mensagem direta</button>`;
-    if (eu().admin && !p.admin) h += `<div class="sep"></div><button type="button" class="item perigo" data-a="banir">Banir do servidor</button>`;
+    if (eu().admin && !p.banida) h += `<div class="sep"></div><button type="button" class="item" data-a="link-senha">🔑 Link de nova senha</button>`;
+    if (eu().admin && !p.admin) h += `<button type="button" class="item perigo" data-a="banir">Banir do servidor</button>`;
   } else {
     h += `<div class="sep"></div><button type="button" class="item" data-a="perfil">Editar perfil</button>`;
   }
@@ -2084,6 +2256,7 @@ function menuUsuario(uid, x, y) {
       if (acao === 'mutar') alternarMutado(uid);
       if (acao === 'perfil') abrirConfig(true);
       if (acao === 'banir') banir(uid);
+      if (acao === 'link-senha') gerarLinkSenha(uid);
       if (acao === 'dm') abrirDM(uid);
     });
   });
