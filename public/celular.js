@@ -1,5 +1,5 @@
 'use strict';
-/* global $, voz, estado, cfg, embrulhar, aviso, mostrarToastSom, icone, esc, autorDe, infoCanal, resumoMsg, fecharFormulario, navegar */
+/* global $, voz, estado, cfg, embrulhar, aviso, mostrarToastSom, icone, esc, autorDe, infoCanal, resumoMsg, fecharFormulario, abrirFormulario, navegar */
 // ================================================================== celular (navegador e app de Android)
 // Gavetas de canais e membros com deslizar o dedo, botão "voltar" do Android, call em segundo plano,
 // notificações nativas e alto-falante. No app de Android (Capacitor) o site roda dentro de um WebView
@@ -251,6 +251,28 @@ if (NO_ANDROID && navigator.mediaDevices) {
 }
 
 // ---------------------------------------------------------------- link pro app de Android (no navegador do celular)
+// iPhone/iPad (o iPad se apresenta como Mac, mas tem tela de toque)
+const NO_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const NA_TELA_INICIAL = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function explicarInstalarIOS() {
+  abrirFormulario({
+    titulo: 'Instalar no iPhone',
+    ok: 'Entendi',
+    corpo: `<div class="form-campos instalar-ios">
+      <p>No iPhone não tem app da loja, mas dá pra colocar o Resencord na Tela de Início e ele abre em tela cheia, igual app:</p>
+      <ol><li>Abra este site no <b>Safari</b>.</li><li>Toque em <b>Compartilhar</b> (o quadrado com a seta pra cima).</li>
+      <li>Toque em <b>Adicionar à Tela de Início</b> e depois em <b>Adicionar</b>.</li><li>Abra pelo ícone novo.</li></ol>
+      <small>No iPhone, a call cai se você sair do app ou bloquear a tela (o iOS corta o microfone de sites), e não dá pra transmitir a tela.</small></div>`,
+  });
+}
+if (NO_IOS && !NA_TELA_INICIAL) {
+  // uma vez só, depois de entrar: sugere instalar
+  setTimeout(() => {
+    if (!estado.uid || localStorage.getItem('dicaIOS')) return;
+    localStorage.setItem('dicaIOS', '1');
+    explicarInstalarIOS();
+  }, 5000);
+}
 const LINK_APK = 'https://github.com/FogzDEV/resencord/releases/download/android/Resencord.apk';
 if (!NO_ANDROID && /Android/i.test(navigator.userAgent) && !window.resencordDesktop) {
   const a = $('#link-app');
@@ -261,7 +283,17 @@ if (!NO_ANDROID && /Android/i.test(navigator.userAgent) && !window.resencordDesk
     a.hidden = false;
     return r;
   });
-} else if (NO_ANDROID) {
+} else if (NO_IOS && !NA_TELA_INICIAL) {
+  const a = $('#link-app');
+  embrulhar('abrirConfig', (orig) => async function (...args) {
+    const r = await orig.apply(this, args);
+    a.removeAttribute('href');
+    a.textContent = '📲 Instalar no iPhone';
+    a.hidden = false;
+    a.onclick = (e) => { e.preventDefault(); $('#dlg-config').close(); explicarInstalarIOS(); };
+    return r;
+  });
+} else if (NO_ANDROID || NA_TELA_INICIAL) {
   embrulhar('abrirConfig', (orig) => async function (...args) {
     const r = await orig.apply(this, args);
     $('#link-app').hidden = true;

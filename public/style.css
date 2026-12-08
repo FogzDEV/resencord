@@ -1016,3 +1016,5 @@ kbd { background: var(--bg-3); border: 1px solid #3f4147; border-bottom-width: 2
 .bloco-ruido { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 2px solid var(--bg-3); }
 .ia-status.ok { color: var(--verde, #23a55a); }
 .ia-status.erro { color: #fa777c; }
+.instalar-ios ol { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.instalar-ios p { margin: 0; }

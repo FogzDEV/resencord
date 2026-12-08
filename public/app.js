@@ -1344,7 +1344,12 @@ function aplicarPortao(stream) {
   if (sup) sup.parameters.get('forca').setValueAtTime(forcaClassico, sup.context.currentTime);
 }
 async function processarMic(bruto) {
-  const ctx = contextoMic();
+  let ctx = contextoMic();
+  // alguns navegadores (Safari/Firefox) não ligam o microfone num áudio de taxa diferente da placa:
+  // aí volta pro áudio normal (e a IA, que precisa de 48 kHz, cede lugar pro supressor clássico)
+  if (ctx !== contexto()) {
+    try { ctx.createMediaStreamSource(bruto).disconnect(); } catch { ctx = contexto(); }
+  }
   try {
     if (!workletsCarregados.has(ctx)) workletsCarregados.set(ctx, ctx.audioWorklet.addModule('/portao-ruido.js'));
     await workletsCarregados.get(ctx);
